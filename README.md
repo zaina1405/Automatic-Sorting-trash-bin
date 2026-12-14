@@ -50,7 +50,7 @@ This uses [YOLOE](https://docs.ultralytics.com/models/yoloe/), an open-vocabular
 python vision/sort_demo.py --model best.pt
 ```
 
-Runs a YOLO detector you trained yourself. Press SPACE to sort the current item, then answer in the terminal whether the bin was right; if not, pick the real class. Each answer saves the photo with a YOLO-format label to `collected/`, ready to add to the next training run, and logs the decision to `collected/decisions.csv` so you can measure real-world accuracy. Use `--no-feedback` to just sort.
+Runs a YOLO detector you trained yourself. Press SPACE to sort the current item, then answer in the terminal whether the bin was right; if not, pick the real class. Each answer saves the photo with a YOLO-format label to `collected/`, ready to add to the next training run, and logs the decision to `collected/decisions.csv` so you can measure real-world accuracy. Use `--no-feedback` to just sort, and `--auto` to run hands-free: the bin idles, sorts an item once it has settled on the plate, then waits for the plate to clear before the next one.
 
 ## The model
 

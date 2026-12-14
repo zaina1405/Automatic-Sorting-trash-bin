@@ -7,10 +7,17 @@ image + YOLO label, so the bin builds its own dataset from real use.
 
     python vision/sort_demo.py --model best.pt
     python vision/sort_demo.py --model best.pt --no-feedback   # just sort
+    python vision/sort_demo.py --model best.pt --auto          # hands-free
 
 Keys in the camera window:
-    SPACE  sort the current item, then answer in the terminal
+    SPACE  sort the current item now, then answer in the terminal
     q      quit
+
+Auto mode: the bin idles until an item appears and stays put with the same
+label for --stable-frames frames in a row, sorts it once, then waits until
+the plate looks empty before it is ready for the next item. Vision alone
+can't see items the model doesn't recognise at all; a load cell under the
+plate is the more reliable trigger once the hardware is built.
 
 Saved under --log-dir (default: collected/):
     images/*.jpg, labels/*.txt   YOLO-format training data
@@ -124,6 +131,12 @@ def main() -> None:
     ap.add_argument("--log-dir", default="collected", help="where to save data")
     ap.add_argument("--no-feedback", action="store_true",
                     help="don't ask or save anything, just sort")
+    ap.add_argument("--auto", action="store_true",
+                    help="sort automatically when an item settles on the plate")
+    ap.add_argument("--stable-frames", type=int, default=4,
+                    help="auto mode: frames in a row with the same item before sorting")
+    ap.add_argument("--empty-frames", type=int, default=4,
+                    help="auto mode: empty frames in a row before the next item")
     args = ap.parse_args()
 
     model = YOLO(args.model)
@@ -137,6 +150,7 @@ def main() -> None:
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.camera}; try --camera 1")
 
+    state, stable, empty, last_label = "ready", 0, 0, None
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -147,21 +161,35 @@ def main() -> None:
         fps = 1.0 / max(time.time() - t0, 1e-6)
         bin_name, label, conf, idx = choose_bin(result, args.threshold)
 
+        trigger = False
+        if args.auto:
+            if state == "ready":
+                stable = stable + 1 if label is not None and label == last_label else (1 if label else 0)
+                trigger = stable >= args.stable_frames
+            else:  # "wait_empty": just sorted, wait for the plate to clear
+                empty = empty + 1 if label is None else 0
+                if empty >= args.empty_frames:
+                    state, empty, stable = "ready", 0, 0
+            last_label = label
+
         view = result.plot()
         w = view.shape[1]
         detail = f"{label} {conf:.0%}" if label else "no item"
+        if args.auto:
+            detail += " | ready" if state == "ready" else " | clearing"
         cv2.rectangle(view, (0, 0), (w, 70), BIN_COLORS[bin_name], -1)
         cv2.putText(view, bin_name.upper(), (10, 47),
                     cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 3)
-        cv2.putText(view, f"{detail} | {fps:.1f} fps", (w - 300, 45),
+        cv2.putText(view, f"{detail} | {fps:.1f} fps", (w - 400, 45),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
         cv2.imshow("Automatic Sorting Trash Bin", view)
 
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):
             break
-        if key != ord(" "):
+        if key != ord(" ") and not trigger:
             continue
+        state, stable = "wait_empty", 0
 
         print(f"SORT -> {bin_name.upper()} ({detail})")
         # (servo control goes here once the plate is built)
