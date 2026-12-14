@@ -44,6 +44,14 @@ python vision/detect_demo.py
 
 This uses [YOLOE](https://docs.ultralytics.com/models/yoloe/), an open-vocabulary detector. Instead of a fixed set of classes, you list item descriptions per bin in the `ITEMS` dictionary at the top of the script (for example `"banana peel"` under compost), and it draws a box around each one it finds. The most confident box decides the bin, and anything below `--threshold` goes to landfill. Use `--model yoloe-26n-seg.pt` for a faster, smaller model.
 
+### Sort with your own trained model and collect data
+
+```bash
+python vision/sort_demo.py --model best.pt
+```
+
+Runs a YOLO detector you trained yourself. Press SPACE to sort the current item, then answer in the terminal whether the bin was right; if not, pick the real class. Each answer saves the photo with a YOLO-format label to `collected/`, ready to add to the next training run, and logs the decision to `collected/decisions.csv` so you can measure real-world accuracy. Use `--no-feedback` to just sort, and `--auto` to run hands-free. Auto mode needs no extra sensor: it photographs the empty plate at startup, then uses background subtraction to notice when any item lands and stops moving, even one the model can't name (that goes to landfill). Press `r` to retake the empty-plate photo if the lighting changes.
+
 ### Sorting plate (servos)
 
 Three servos under the plate tilt it toward one of the three bins (two go down, one goes up).
@@ -79,6 +87,7 @@ A model fine-tuned on photos taken on the bin's own plate is planned.
 - [x] Webcam classification demo on Raspberry Pi 5
 - [x] Open-vocabulary detector with bounding boxes (YOLOE)
 - [ ] Detector fine-tuned on open trash datasets plus photos from the bin
+- [x] Feedback loop that saves labelled photos from real use
 - [x] Servo plate driver and calibration tools (PCA9685)
 - [ ] Custom dataset and fine-tuned model with a compost class
 - [ ] Load cell to detect items and log weight diverted
