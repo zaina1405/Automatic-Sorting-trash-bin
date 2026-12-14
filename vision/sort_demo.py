@@ -8,6 +8,7 @@ image + YOLO label, so the bin builds its own dataset from real use.
     python vision/sort_demo.py --model best.pt
     python vision/sort_demo.py --model best.pt --no-feedback   # just sort
     python vision/sort_demo.py --model best.pt --auto          # hands-free
+    python vision/sort_demo.py --model best.pt --auto --servo  # and tilt the plate
 
 Keys in the camera window:
     SPACE  sort the current item now, then answer in the terminal
@@ -29,6 +30,7 @@ Saved under --log-dir (default: collected/):
 """
 import argparse
 import csv
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -207,6 +209,8 @@ def main() -> None:
     ap.add_argument("--log-dir", default="collected", help="where to save data")
     ap.add_argument("--no-feedback", action="store_true",
                     help="don't ask or save anything, just sort")
+    ap.add_argument("--servo", action="store_true",
+                    help="tilt the plate into the chosen bin (needs the PCA9685)")
     ap.add_argument("--auto", action="store_true",
                     help="sort automatically when an item settles on the plate")
     ap.add_argument("--change", type=float, default=0.02,
@@ -214,6 +218,11 @@ def main() -> None:
     ap.add_argument("--stable-frames", type=int, default=3,
                     help="auto mode: still frames in a row before sorting")
     args = ap.parse_args()
+
+    # without --servo the plate runs in dry-run mode and just prints its moves
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware"))
+    from plate import Plate
+    plate = Plate(dry_run=not args.servo)
 
     model = YOLO(args.model)
     names = model.names
@@ -277,7 +286,8 @@ def main() -> None:
             watcher.sorted_item()
 
         print(f"SORT -> {bin_name.upper()} ({detail})")
-        # (servo control goes here once the plate is built)
+        if bin_name != "none":
+            plate.dump(bin_name)
         if collector is None:
             continue
 

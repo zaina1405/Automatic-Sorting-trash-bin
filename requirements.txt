@@ -2,3 +2,5 @@ ultralytics>=8.4
 huggingface_hub
 # text encoder used by YOLOE (vision/detect_demo.py)
 git+https://github.com/ultralytics/CLIP.git
+# servo driver (Raspberry Pi only)
+adafruit-circuitpython-servokit; platform_machine == "aarch64"

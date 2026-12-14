@@ -19,7 +19,7 @@ Mixed-up bins are a big reason recycling fails: one wrong item can contaminate a
 | --- | --- |
 | Raspberry Pi 5 (8 GB used here; 4 GB should work) | 64-bit Raspberry Pi OS with desktop |
 | USB webcam | any UVC webcam |
-| 3 hobby servos + PCA9685 driver + separate 5–6 V supply | for the sorting plate (not used yet) |
+| 3 × Studica 75002 servos + PCA9685 driver + 6 V supply (≥ 6 A) | tilting sorting plate |
 
 ## Quick start (vision demo)
 
@@ -52,6 +52,28 @@ python vision/sort_demo.py --model best.pt
 
 Runs a YOLO detector you trained yourself. Press SPACE to sort the current item, then answer in the terminal whether the bin was right; if not, pick the real class. Each answer saves the photo with a YOLO-format label to `collected/`, ready to add to the next training run, and logs the decision to `collected/decisions.csv` so you can measure real-world accuracy. Use `--no-feedback` to just sort, and `--auto` to run hands-free. Auto mode needs no extra sensor: it photographs the empty plate at startup, then uses background subtraction to notice when any item lands and stops moving, even one the model can't name (that goes to landfill). Press `r` to retake the empty-plate photo if the lighting changes.
 
+Add `--servo` to tilt the plate into the chosen bin. Without it, the plate's moves are only printed.
+
+### Sorting plate (servos)
+
+Three servos under the plate tilt it toward one of the three bins (two go down, one goes up).
+
+Wiring:
+
+| Pi 5 | PCA9685 |
+| --- | --- |
+| pin 1 (3.3V) | VCC |
+| pin 3 (SDA) | SDA |
+| pin 5 (SCL) | SCL |
+| pin 6 (GND) | GND |
+
+Servos A, B, C go on PCA9685 channels 0, 1, 2. The servos are powered from a separate 6 V supply on the PCA9685's V+ terminal, not from the Pi. Enable I2C with `sudo raspi-config` first.
+
+```bash
+python hardware/calibrate_servos.py   # find each servo's level angle
+python hardware/plate.py               # tilt into each bin
+```
+
 ## The model
 
 The classifier demo uses [SoyoKaze83/trashnet-clf](https://huggingface.co/SoyoKaze83/trashnet-clf), a YOLOv8 classifier fine-tuned on the [TrashNet](https://github.com/garythung/trashnet) dataset. Its classes are cardboard, glass, metal, paper, plastic and trash.
@@ -68,7 +90,7 @@ A model fine-tuned on photos taken on the bin's own plate is planned.
 - [x] Open-vocabulary detector with bounding boxes (YOLOE)
 - [ ] Detector fine-tuned on open trash datasets plus photos from the bin
 - [x] Feedback loop that saves labelled photos from real use
-- [ ] Servo-driven tilting plate (PCA9685)
+- [x] Servo plate driver and calibration tools (PCA9685)
 - [ ] Custom dataset and fine-tuned model with a compost class
 - [ ] Load cell to detect items and log weight diverted
 - [ ] 3D-printable parts (STL files)
