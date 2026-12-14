@@ -64,7 +64,7 @@ def main() -> None:
     dataset = Path(args.dataset).resolve()
     src = YAML.load(dataset / "data.yaml")
     names = list(src["names"].values()) if isinstance(src["names"], dict) else list(src["names"])
-    if args.collected:  # new classes only exist in your own photos
+    if args.collected or args.extra_dataset:  # where new classes like LANDFILL come from
         for extra in EXTRA_CLASSES:
             if extra not in names:
                 names.append(extra)

@@ -15,6 +15,8 @@ from pathlib import Path
 
 from ultralytics.utils import YAML
 
+from retrain import EXTRA_CLASSES  # new classes (e.g. LANDFILL) come after the base ones
+
 
 def class_names(data_yaml: Path) -> list[str]:
     names = YAML.load(data_yaml)["names"]
@@ -30,6 +32,7 @@ def main() -> None:
     args = ap.parse_args()
 
     base_names = class_names(Path(args.base) / "data.yaml")
+    base_names += [c for c in EXTRA_CLASSES if c not in base_names]
     extra = Path(args.extra).resolve()
     extra_names = class_names(extra / "data.yaml")
 
