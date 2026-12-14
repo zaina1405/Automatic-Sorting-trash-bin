@@ -35,6 +35,9 @@ BINS = {
 TILT_DEG = 20        # how far each servo moves from home when dumping
 DUMP_HOLD_S = 0.8    # time held tilted so the item slides off
 SETTLE_S = 0.5       # time to return level before the next item
+SHAKE_TIMES = 2      # quick wiggles at the end of a dump to free stuck items (0 = off)
+SHAKE_DEG = 6        # size of each wiggle, in servo degrees
+SHAKE_S = 0.12       # time per wiggle half
 
 PULSE_MIN_US, PULSE_MAX_US, TRAVEL_DEG = 500, 2500, 300
 
@@ -64,17 +67,26 @@ class Plate:
         for name, s in SERVOS.items():
             self._set(name, s["home"])
 
-    def tilt_toward(self, bin_name: str) -> None:
+    def tilt_toward(self, bin_name: str, tilt: float = TILT_DEG) -> None:
         down = BINS[bin_name]
         for name, s in SERVOS.items():
             direction = -1 if name in down else +1   # 2 down, 1 up
-            self._set(name, s["home"] + direction * s["up"] * TILT_DEG)
+            self._set(name, s["home"] + direction * s["up"] * tilt)
+
+    def shake(self, bin_name: str) -> None:
+        """Ease off the tilt and back a few times to knock loose sticky items."""
+        for _ in range(SHAKE_TIMES):
+            self.tilt_toward(bin_name, TILT_DEG - SHAKE_DEG)
+            time.sleep(SHAKE_S)
+            self.tilt_toward(bin_name, TILT_DEG)
+            time.sleep(SHAKE_S)
 
     def dump(self, bin_name: str) -> None:
         if bin_name not in BINS:
             bin_name = "landfill"
         self.tilt_toward(bin_name)
         time.sleep(DUMP_HOLD_S)
+        self.shake(bin_name)
         self.home()
         time.sleep(SETTLE_S)
 

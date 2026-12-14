@@ -52,6 +52,8 @@ python vision/sort_demo.py --model best.pt
 
 Runs a YOLO detector you trained yourself. Press SPACE to sort the current item, then answer in the terminal whether the bin was right; if not, pick the real class. Each answer saves the photo with a YOLO-format label to `collected/`, ready to add to the next training run, and logs the decision to `collected/decisions.csv` so you can measure real-world accuracy. Use `--no-feedback` to just sort, and `--auto` to run hands-free. Auto mode needs no extra sensor: it photographs the empty plate at startup, then uses background subtraction to notice when any item lands and stops moving, even one the model can't name (that goes to landfill). Press `r` to retake the empty-plate photo if the lighting changes.
 
+Add `--servo` to tilt the plate into the chosen bin. Without it, the plate's moves are only printed.
+
 ### Sorting plate (servos)
 
 Three servos under the plate tilt it toward one of the three bins (two go down, one goes up).
