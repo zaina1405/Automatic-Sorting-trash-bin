@@ -54,6 +54,16 @@ Runs a YOLO detector you trained yourself. Press SPACE to sort the current item,
 
 Add `--servo` to tilt the plate into the chosen bin. Without it, the plate's moves are only printed.
 
+### Retraining with photos from the bin
+
+Photos saved by `sort_demo.py` (in `collected/`) can be added to the next training run on a GPU PC:
+
+```bash
+python training/retrain.py --dataset path/to/data --collected path/to/collected --weights path/to/best.pt
+```
+
+It holds out the newest 20% of your photos for validation, repeats your own photos in training so they aren't drowned out by the open dataset, adds new classes such as LANDFILL, and fine-tunes from your current model.
+
 ### Sorting plate (servos)
 
 Three servos under the plate tilt it toward one of the three bins (two go down, one goes up).
