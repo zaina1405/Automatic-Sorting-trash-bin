@@ -103,7 +103,10 @@ class Collector:
 
 
 def ask_feedback(names: dict, predicted: str | None, bin_name: str):
-    """Ask in the terminal. Returns (correct: bool|None, true_label: str|None)."""
+    """Ask in the terminal. Returns (correct: bool|None, true_label: str|None).
+
+    names maps class id -> name and may include extra classes the model
+    doesn't know yet (e.g. LANDFILL), so new classes can be collected too."""
     shown = f"{predicted} -> {bin_name.upper()}" if predicted else "nothing detected"
     ans = input(f"Model said: {shown}. Correct? [y]es / [n]o / [s]kip: ").strip().lower()
     if ans.startswith("y"):
@@ -165,6 +168,24 @@ class PlateWatcher:
         self.still = 0 if moving else self.still + 1
         return self.still >= self.stable_frames
 
+    def item_box(self, frame):
+        """Normalised (x, y, w, h) box around whatever differs from the empty
+        plate, or None. Lets us label items the model couldn't box."""
+        if self.reference is None:
+            return None
+        g = self._prep(frame)
+        mask = (cv2.absdiff(g, cv2.convertScaleAbs(self.reference)) > self.PIXEL_DIFF)
+        mask = cv2.morphologyEx(mask.astype("uint8") * 255, cv2.MORPH_CLOSE,
+                                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            return None
+        x, y, w, h = cv2.boundingRect(max(contours, key=cv2.contourArea))
+        W, H = self.SIZE
+        if w * h < 0.005 * W * H:
+            return None
+        return ((x + w / 2) / W, (y + h / 2) / H, w / W, h / H)
+
     def sorted_item(self) -> None:
         self.state, self.still = "clearing", 0
 
@@ -180,6 +201,9 @@ def main() -> None:
     ap.add_argument("--min-conf", type=float, default=0.25,
                     help="minimum confidence to draw a box")
     ap.add_argument("--imgsz", type=int, default=640, help="model input size")
+    ap.add_argument("--extra-classes", default="LANDFILL",
+                    help="comma-separated new classes you can label that the model "
+                         "doesn't know yet (they go to landfill unless added to CLASS_TO_BIN)")
     ap.add_argument("--log-dir", default="collected", help="where to save data")
     ap.add_argument("--no-feedback", action="store_true",
                     help="don't ask or save anything, just sort")
@@ -193,6 +217,10 @@ def main() -> None:
 
     model = YOLO(args.model)
     names = model.names
+    # new classes get the next ids after the model's own, in the order given
+    for extra in filter(None, (c.strip() for c in args.extra_classes.split(","))):
+        if extra not in names.values():
+            names = {**names, len(names): extra}
     name_to_id = {v: k for k, v in names.items()}
     collector = None if args.no_feedback else Collector(Path(args.log_dir))
 
@@ -259,9 +287,13 @@ def main() -> None:
             continue
         stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         lines = []
-        if true_label is not None and idx is not None:
-            # reuse the model's box for the most confident item, with the true class
-            lines.append(yolo_line(name_to_id[true_label], result.boxes.xywhn[idx]))
+        if true_label is not None:
+            # box: the model's most confident one, else the region that differs
+            # from the empty plate (auto mode); class: your answer
+            box = result.boxes.xywhn[idx] if idx is not None else (
+                watcher.item_box(frame) if watcher else None)
+            if box is not None:
+                lines.append(yolo_line(name_to_id[true_label], box))
         saved = collector.save(frame, lines, stem)
         collector.log([datetime.now().isoformat(timespec="seconds"), label or "",
                        f"{conf:.3f}", bin_name, correct, true_label or "", saved])
