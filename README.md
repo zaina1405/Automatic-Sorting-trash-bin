@@ -19,7 +19,7 @@ Mixed-up bins are a big reason recycling fails: one wrong item can contaminate a
 | --- | --- |
 | Raspberry Pi 5 (8 GB used here; 4 GB should work) | 64-bit Raspberry Pi OS with desktop |
 | USB webcam | any UVC webcam |
-| 3 × Studica 75002 servos + PCA9685 driver + 6 V supply (≥ 6 A) | tilting sorting plate, see [wiring](docs/wiring.md) |
+| 3 × Studica 75002 servos + PCA9685 driver + 6 V supply (≥ 6 A) | tilting sorting plate |
 
 ## Quick start (vision demo)
 
@@ -46,7 +46,23 @@ This uses [YOLOE](https://docs.ultralytics.com/models/yoloe/), an open-vocabular
 
 ### Sorting plate (servos)
 
-Three servos under a 3D-printed plate tilt it toward one of three bins. See [docs/wiring.md](docs/wiring.md) for the wiring and setup, then calibrate with `hardware/calibrate_servos.py` and test with `hardware/plate.py`.
+Three servos under the plate tilt it toward one of the three bins (two go down, one goes up).
+
+Wiring:
+
+| Pi 5 | PCA9685 |
+| --- | --- |
+| pin 1 (3.3V) | VCC |
+| pin 3 (SDA) | SDA |
+| pin 5 (SCL) | SCL |
+| pin 6 (GND) | GND |
+
+Servos A, B, C go on PCA9685 channels 0, 1, 2. The servos are powered from a separate 6 V supply on the PCA9685's V+ terminal, not from the Pi. Enable I2C with `sudo raspi-config` first.
+
+```bash
+python hardware/calibrate_servos.py   # find each servo's level angle
+python hardware/plate.py               # tilt into each bin
+```
 
 ## The model
 
