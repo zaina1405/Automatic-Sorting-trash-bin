@@ -1,2 +1,59 @@
-# Automatic-Sorting-trash-bin
-automatic sorting trash bin that helps lazy people dispose of trash properly using a CV model to determine what kind of garbage it is and sorts to a proper bin
+# Automatic Sorting Trash Bin
+
+An automatic sorting trash bin that uses a computer vision model to work out what kind of garbage an item is, then sorts it into the proper bin: recycling, compost or landfill.
+
+Mixed-up bins are a big reason recycling fails: one wrong item can contaminate a whole load. So this bin follows one rule: **if the model isn't confident, the item goes to landfill.** It never guesses into recycling.
+
+> **Status:** early prototype. The vision demo works with a webcam today. The tilting sorting plate (servos) is next.
+
+## How it works
+
+1. A camera looks at the item on the sorting plate.
+2. A small image classifier running on a Raspberry Pi 5 predicts the material.
+3. The material maps to a bin. Anything below the confidence threshold goes to landfill.
+4. *(Coming soon)* Servos tilt a 3D-printed plate to drop the item into that bin.
+
+## Hardware
+
+| Part | Notes |
+| --- | --- |
+| Raspberry Pi 5 (8 GB used here; 4 GB should work) | 64-bit Raspberry Pi OS with desktop |
+| USB webcam | any UVC webcam |
+| 3 hobby servos + PCA9685 driver + separate 5–6 V supply | for the sorting plate (not used yet) |
+
+## Quick start (vision demo)
+
+```bash
+git clone https://github.com/zaina1405/Automatic-Sorting-trash-bin.git
+cd Automatic-Sorting-trash-bin
+python3 -m venv --system-site-packages .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python vision/webcam_demo.py
+```
+
+The first run downloads the model weights from Hugging Face. Run it from the Pi's desktop (or Raspberry Pi Connect screen sharing), because it opens a preview window.
+
+Options: `--camera 1` for a different webcam, `--threshold 0.8` to be stricter, `--every 1` to classify every frame.
+
+## The model
+
+The demo uses [SoyoKaze83/trashnet-clf](https://huggingface.co/SoyoKaze83/trashnet-clf), a YOLOv8 classifier fine-tuned on the [TrashNet](https://github.com/garythung/trashnet) dataset. Its classes are cardboard, glass, metal, paper, plastic and trash.
+
+Known limits:
+- TrashNet has **no food or organics class**, so the demo can't pick compost yet.
+- TrashNet photos are single items on a plain white background. Point the camera at a plain, light, evenly lit surface for the best results.
+
+A model fine-tuned on photos taken on the bin's own plate is planned.
+
+## Roadmap
+
+- [x] Webcam classification demo on Raspberry Pi 5
+- [ ] Servo-driven tilting plate (PCA9685)
+- [ ] Custom dataset and fine-tuned model with a compost class
+- [ ] Load cell to detect items and log weight diverted
+- [ ] 3D-printable parts (STL files)
+
+## License
+
+[MIT](LICENSE)
