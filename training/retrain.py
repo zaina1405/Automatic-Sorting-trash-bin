@@ -4,6 +4,9 @@ Run on the training PC (GPU), not the Pi:
 
     python training/retrain.py --dataset C:\\trashbin\\data --collected C:\\trashbin\\collected --weights C:\\trashbin\\runs\\detect\\train-3\\weights\\best.pt
 
+Other open datasets can be added too, once remap_dataset.py has given them
+our class ids:  --extra-dataset C:\\trashbin\\paperplastic_remapped
+
 What it does:
 1. Splits the collected photos into train/val. The newest 20% go to val, so
    items photographed last (usually different items) are held out instead of
@@ -46,7 +49,9 @@ def split_collected(collected: Path, out: Path, val_frac: float) -> tuple[int, i
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dataset", required=True, help="folder with the open dataset's data.yaml")
-    ap.add_argument("--collected", required=True, help="the bin's collected/ folder")
+    ap.add_argument("--collected", help="the bin's collected/ folder (optional)")
+    ap.add_argument("--extra-dataset", action="append", default=[],
+                    help="a remapped dataset folder to add (repeatable)")
     ap.add_argument("--weights", required=True, help="current best.pt to start from")
     ap.add_argument("--oversample", type=int, default=5,
                     help="how many times to repeat your own photos in training")
@@ -59,18 +64,27 @@ def main() -> None:
     dataset = Path(args.dataset).resolve()
     src = YAML.load(dataset / "data.yaml")
     names = list(src["names"].values()) if isinstance(src["names"], dict) else list(src["names"])
-    for extra in EXTRA_CLASSES:
-        if extra not in names:
-            names.append(extra)
+    if args.collected:  # new classes only exist in your own photos
+        for extra in EXTRA_CLASSES:
+            if extra not in names:
+                names.append(extra)
 
     split_dir = dataset.parent / "collected_split"
-    n_train, n_val = split_collected(Path(args.collected), split_dir, args.val_frac)
-    print(f"collected photos: {n_train} train (x{args.oversample}), {n_val} val")
+    n_train = n_val = 0
+    if args.collected:
+        n_train, n_val = split_collected(Path(args.collected), split_dir, args.val_frac)
+        print(f"collected photos: {n_train} train (x{args.oversample}), {n_val} val")
+    extra_train, extra_val = [], []
+    for d in map(lambda p: Path(p).resolve(), args.extra_dataset):
+        if (d / "train" / "images").exists():
+            extra_train.append(str(d / "train" / "images"))
+        if (d / "valid" / "images").exists():
+            extra_val.append(str(d / "valid" / "images"))
 
     combined = {
-        "train": [str(dataset / "train" / "images")]
-                 + [str(split_dir / "train" / "images")] * args.oversample,
-        "val": [str(dataset / "valid" / "images")]
+        "train": [str(dataset / "train" / "images")] + extra_train
+                 + ([str(split_dir / "train" / "images")] * args.oversample if n_train else []),
+        "val": [str(dataset / "valid" / "images")] + extra_val
                + ([str(split_dir / "val" / "images")] if n_val else []),
         "nc": len(names),
         "names": names,
