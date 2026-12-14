@@ -7,6 +7,7 @@ a new item, add a phrase to the list for the right bin.
     python vision/detect_demo.py
     python vision/detect_demo.py --model yoloe-26n-seg.pt   # faster, less accurate
     python vision/detect_demo.py --camera 1 --threshold 0.5
+    python vision/detect_demo.py --width 1280 --height 720   # wider view on many webcams
 
 Press q to quit.
 """
@@ -69,6 +70,9 @@ def main() -> None:
                     help="minimum confidence to sort out of landfill")
     ap.add_argument("--min-conf", type=float, default=0.20,
                     help="minimum confidence to draw a box")
+    ap.add_argument("--width", type=int, default=640, help="camera capture width")
+    ap.add_argument("--height", type=int, default=480,
+                    help="camera capture height; many webcams crop (zoom) at 640x480")
     ap.add_argument("--imgsz", type=int, default=320,
                     help="model input size; bigger is slower but sees more detail")
     args = ap.parse_args()
@@ -77,8 +81,8 @@ def main() -> None:
     model, item_to_bin = build_model(args.model)
 
     cap = cv2.VideoCapture(args.camera)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.camera}; try --camera 1")
 
