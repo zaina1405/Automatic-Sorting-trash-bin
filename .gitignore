@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+# model weights and training outputs
+*.pt
+*_ncnn_model/
+runs/
+# local datasets and logs
+data/
+*.csv
