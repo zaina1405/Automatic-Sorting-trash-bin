@@ -36,9 +36,17 @@ The first run downloads the model weights from Hugging Face. Run it from the Pi'
 
 Options: `--camera 1` for a different webcam, `--threshold 0.8` to be stricter, `--every 1` to classify every frame.
 
+### Detector with bounding boxes (no training)
+
+```bash
+python vision/detect_demo.py
+```
+
+This uses [YOLOE](https://docs.ultralytics.com/models/yoloe/), an open-vocabulary detector. Instead of a fixed set of classes, you list item descriptions per bin in the `ITEMS` dictionary at the top of the script (for example `"banana peel"` under compost), and it draws a box around each one it finds. The most confident box decides the bin, and anything below `--threshold` goes to landfill. Use `--model yoloe-26n-seg.pt` for a faster, smaller model.
+
 ## The model
 
-The demo uses [SoyoKaze83/trashnet-clf](https://huggingface.co/SoyoKaze83/trashnet-clf), a YOLOv8 classifier fine-tuned on the [TrashNet](https://github.com/garythung/trashnet) dataset. Its classes are cardboard, glass, metal, paper, plastic and trash.
+The classifier demo uses [SoyoKaze83/trashnet-clf](https://huggingface.co/SoyoKaze83/trashnet-clf), a YOLOv8 classifier fine-tuned on the [TrashNet](https://github.com/garythung/trashnet) dataset. Its classes are cardboard, glass, metal, paper, plastic and trash.
 
 Known limits:
 - TrashNet has **no food or organics class**, so the demo can't pick compost yet.
@@ -49,6 +57,8 @@ A model fine-tuned on photos taken on the bin's own plate is planned.
 ## Roadmap
 
 - [x] Webcam classification demo on Raspberry Pi 5
+- [x] Open-vocabulary detector with bounding boxes (YOLOE)
+- [ ] Detector fine-tuned on open trash datasets plus photos from the bin
 - [ ] Servo-driven tilting plate (PCA9685)
 - [ ] Custom dataset and fine-tuned model with a compost class
 - [ ] Load cell to detect items and log weight diverted
