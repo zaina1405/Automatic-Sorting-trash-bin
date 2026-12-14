@@ -13,11 +13,14 @@ Keys in the camera window:
     SPACE  sort the current item now, then answer in the terminal
     q      quit
 
-Auto mode: the bin idles until an item appears and stays put with the same
-label for --stable-frames frames in a row, sorts it once, then waits until
-the plate looks empty before it is ready for the next item. Vision alone
-can't see items the model doesn't recognise at all; a load cell under the
-plate is the more reliable trigger once the hardware is built.
+    r      (auto mode) re-capture the empty-plate reference
+
+Auto mode uses background subtraction, so it needs no extra sensor: with the
+plate empty at startup it saves a reference image, then triggers when enough
+of the picture differs from that reference and has stopped moving. That
+catches any item, even one the model doesn't recognise (which goes to
+landfill). After sorting it waits for the plate to look empty again.
+Keep the camera pointed at the plate with steady lighting.
 
 Saved under --log-dir (default: collected/):
     images/*.jpg, labels/*.txt   YOLO-format training data
@@ -117,6 +120,55 @@ def ask_feedback(names: dict, predicted: str | None, bin_name: str):
     return False, None
 
 
+class PlateWatcher:
+    """Detects an item landing by comparing frames to an empty-plate photo."""
+
+    SIZE = (160, 120)       # compare small, blurred images: fast and noise-tolerant
+    PIXEL_DIFF = 25         # grey-level change that counts as "different"
+    MOTION = 0.005          # changed fraction between frames that counts as moving
+
+    def __init__(self, change: float, stable_frames: int):
+        self.change, self.stable_frames = change, stable_frames
+        self.reference = None
+        self.prev = None
+        self.still = 0
+        self.state = "ready"            # ready -> (sort) -> clearing -> ready
+
+    def _prep(self, frame):
+        g = cv2.cvtColor(cv2.resize(frame, self.SIZE), cv2.COLOR_BGR2GRAY)
+        return cv2.GaussianBlur(g, (5, 5), 0)
+
+    def _frac(self, a, b) -> float:
+        return float((cv2.absdiff(a, b) > self.PIXEL_DIFF).mean())
+
+    def set_reference(self, frame) -> None:
+        self.reference = self._prep(frame).astype("float32")
+
+    def update(self, frame) -> bool:
+        """Feed one frame. Returns True once when a settled item should be sorted."""
+        g = self._prep(frame)
+        if self.reference is None:
+            self.set_reference(frame)
+        ref = cv2.convertScaleAbs(self.reference)
+        occupied = self._frac(g, ref) > self.change
+        moving = self.prev is not None and self._frac(g, self.prev) > self.MOTION
+        self.prev = g
+
+        if not occupied:
+            # slowly follow lighting changes while the plate is empty
+            cv2.accumulateWeighted(g.astype("float32"), self.reference, 0.05)
+            self.still = 0
+            self.state = "ready"
+            return False
+        if self.state != "ready":
+            return False
+        self.still = 0 if moving else self.still + 1
+        return self.still >= self.stable_frames
+
+    def sorted_item(self) -> None:
+        self.state, self.still = "clearing", 0
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--model", required=True, help="trained weights, e.g. best.pt")
@@ -133,10 +185,10 @@ def main() -> None:
                     help="don't ask or save anything, just sort")
     ap.add_argument("--auto", action="store_true",
                     help="sort automatically when an item settles on the plate")
-    ap.add_argument("--stable-frames", type=int, default=4,
-                    help="auto mode: frames in a row with the same item before sorting")
-    ap.add_argument("--empty-frames", type=int, default=4,
-                    help="auto mode: empty frames in a row before the next item")
+    ap.add_argument("--change", type=float, default=0.02,
+                    help="auto mode: fraction of the image that must change to count as an item")
+    ap.add_argument("--stable-frames", type=int, default=3,
+                    help="auto mode: still frames in a row before sorting")
     args = ap.parse_args()
 
     model = YOLO(args.model)
@@ -150,7 +202,14 @@ def main() -> None:
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.camera}; try --camera 1")
 
-    state, stable, empty, last_label = "ready", 0, 0, None
+    watcher = PlateWatcher(args.change, args.stable_frames) if args.auto else None
+    if watcher:
+        print("Auto mode: keep the plate EMPTY for a moment while I take a reference.")
+        for _ in range(10):        # let the camera's exposure settle
+            cap.read()
+        ok, frame = cap.read()
+        if ok:
+            watcher.set_reference(frame)
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -161,22 +220,15 @@ def main() -> None:
         fps = 1.0 / max(time.time() - t0, 1e-6)
         bin_name, label, conf, idx = choose_bin(result, args.threshold)
 
-        trigger = False
-        if args.auto:
-            if state == "ready":
-                stable = stable + 1 if label is not None and label == last_label else (1 if label else 0)
-                trigger = stable >= args.stable_frames
-            else:  # "wait_empty": just sorted, wait for the plate to clear
-                empty = empty + 1 if label is None else 0
-                if empty >= args.empty_frames:
-                    state, empty, stable = "ready", 0, 0
-            last_label = label
+        trigger = watcher.update(frame) if watcher else False
+        if trigger and label is None:
+            bin_name = "landfill"   # something landed that the model can't name
 
         view = result.plot()
         w = view.shape[1]
         detail = f"{label} {conf:.0%}" if label else "no item"
-        if args.auto:
-            detail += " | ready" if state == "ready" else " | clearing"
+        if watcher:
+            detail += f" | {watcher.state}"
         cv2.rectangle(view, (0, 0), (w, 70), BIN_COLORS[bin_name], -1)
         cv2.putText(view, bin_name.upper(), (10, 47),
                     cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 3)
@@ -187,9 +239,14 @@ def main() -> None:
         key = cv2.waitKey(1) & 0xFF
         if key == ord("q"):
             break
+        if key == ord("r") and watcher:
+            watcher.set_reference(frame)
+            print("reference updated")
+            continue
         if key != ord(" ") and not trigger:
             continue
-        state, stable = "wait_empty", 0
+        if watcher:
+            watcher.sorted_item()
 
         print(f"SORT -> {bin_name.upper()} ({detail})")
         # (servo control goes here once the plate is built)
