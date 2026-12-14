@@ -19,7 +19,7 @@ Mixed-up bins are a big reason recycling fails: one wrong item can contaminate a
 | --- | --- |
 | Raspberry Pi 5 (8 GB used here; 4 GB should work) | 64-bit Raspberry Pi OS with desktop |
 | USB webcam | any UVC webcam |
-| 3 hobby servos + PCA9685 driver + separate 5–6 V supply | for the sorting plate (not used yet) |
+| 3 × Studica 75002 servos + PCA9685 driver + 6 V supply (≥ 6 A) | tilting sorting plate, see [wiring](docs/wiring.md) |
 
 ## Quick start (vision demo)
 
@@ -44,6 +44,10 @@ python vision/detect_demo.py
 
 This uses [YOLOE](https://docs.ultralytics.com/models/yoloe/), an open-vocabulary detector. Instead of a fixed set of classes, you list item descriptions per bin in the `ITEMS` dictionary at the top of the script (for example `"banana peel"` under compost), and it draws a box around each one it finds. The most confident box decides the bin, and anything below `--threshold` goes to landfill. Use `--model yoloe-26n-seg.pt` for a faster, smaller model.
 
+### Sorting plate (servos)
+
+Three servos under a 3D-printed plate tilt it toward one of three bins. See [docs/wiring.md](docs/wiring.md) for the wiring and setup, then calibrate with `hardware/calibrate_servos.py` and test with `hardware/plate.py`.
+
 ## The model
 
 The classifier demo uses [SoyoKaze83/trashnet-clf](https://huggingface.co/SoyoKaze83/trashnet-clf), a YOLOv8 classifier fine-tuned on the [TrashNet](https://github.com/garythung/trashnet) dataset. Its classes are cardboard, glass, metal, paper, plastic and trash.
@@ -59,7 +63,7 @@ A model fine-tuned on photos taken on the bin's own plate is planned.
 - [x] Webcam classification demo on Raspberry Pi 5
 - [x] Open-vocabulary detector with bounding boxes (YOLOE)
 - [ ] Detector fine-tuned on open trash datasets plus photos from the bin
-- [ ] Servo-driven tilting plate (PCA9685)
+- [x] Servo plate driver and calibration tools (PCA9685)
 - [ ] Custom dataset and fine-tuned model with a compost class
 - [ ] Load cell to detect items and log weight diverted
 - [ ] 3D-printable parts (STL files)
