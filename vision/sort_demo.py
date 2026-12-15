@@ -237,6 +237,8 @@ def main() -> None:
                     help="auto mode: still frames in a row before sorting")
     ap.add_argument("--lcd", nargs="?", const="0x27", metavar="ADDR",
                     help="show results on an I2C LCD (default address 0x27)")
+    ap.add_argument("--view-width", type=int, default=800,
+                    help="width of the camera window in pixels")
     ap.add_argument("--headless", action="store_true",
                     help="no camera window, for running without a monitor; stop with Ctrl+C")
     args = ap.parse_args()
@@ -260,10 +262,14 @@ def main() -> None:
     collector = None if args.no_feedback else Collector(Path(args.log_dir))
 
     cap = cv2.VideoCapture(args.camera)
+    # ask for MJPG before the size: most USB webcams only manage a few fps at
+    # 720p uncompressed, and on Linux the format must be set first to stick
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
-    # ask for MJPG: most USB webcams only manage ~10 fps at 720p uncompressed
-    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+    # keep only the newest frame; otherwise slow inference shows frames from
+    # seconds ago and the picture looks frozen
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.camera}; try --camera 1")
 
@@ -317,6 +323,8 @@ def run(args, cap, model, names, name_to_id, collector, watcher, plate, screen) 
                         cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 3)
             cv2.putText(view, f"{detail} | {fps:.1f} fps", (w - 400, 45),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
+            if w > args.view_width:   # shrink to fit the screen
+                view = cv2.resize(view, (args.view_width, int(view.shape[0] * args.view_width / w)))
             cv2.imshow("Automatic Sorting Trash Bin", view)
             key = cv2.waitKey(1) & 0xFF
         if screen and watcher and watcher.state == "ready" and not trigger:
