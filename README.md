@@ -19,7 +19,8 @@ Mixed-up bins are a big reason recycling fails: one wrong item can contaminate a
 | --- | --- |
 | Raspberry Pi 5 (8 GB used here; 4 GB should work) | 64-bit Raspberry Pi OS with desktop |
 | USB webcam | any UVC webcam |
-| 3 × Studica 75002 servos + PCA9685 driver + 6 V supply (≥ 6 A) | tilting sorting plate |
+| 3 × Studica 75002 servos + PCA9685 driver + 5–6 V supply (≥ 6 A) | tilting sorting plate |
+| 16x2 I2C LCD (PCF8574 backpack), optional | shows the chosen bin |
 
 ## Quick start (vision demo)
 
@@ -52,7 +53,18 @@ python vision/sort_demo.py --model best.pt
 
 Runs a YOLO detector you trained yourself. Press SPACE to sort the current item, then answer in the terminal whether the bin was right; if not, pick the real class. Each answer saves the photo with a YOLO-format label to `collected/`, ready to add to the next training run, and logs the decision to `collected/decisions.csv` so you can measure real-world accuracy. Use `--no-feedback` to just sort, and `--auto` to run hands-free. Auto mode needs no extra sensor: it photographs the empty plate at startup, then uses background subtraction to notice when any item lands and stops moving, even one the model can't name (that goes to landfill). Press `r` to retake the empty-plate photo if the lighting changes.
 
-Add `--servo` to tilt the plate into the chosen bin. Without it, the plate's moves are only printed.
+Add `--servo` to tilt the plate into the chosen bin. Without it, the plate's moves are only printed. Add `--lcd` to show the result on the screen (`--lcd 0x3f` if your backpack uses that address), and `--headless` to run without a camera window.
+
+The camera opens at 1280x720 by default, which uses the full width of most webcams' sensors (640x480 crops the middle and looks zoomed in). Use `--width`/`--height` to change it.
+
+**Speed on the Pi:** PyTorch weights are slow on the Pi's CPU. Export the model to NCNN once on the Pi, then point `--model` at the folder; it's usually 2–3× faster with the same accuracy:
+
+```bash
+yolo export model=best.pt format=ncnn imgsz=640
+python vision/sort_demo.py --model best_ncnn_model --auto --servo
+```
+
+A smaller `--imgsz` (e.g. 416) is faster again, at some cost to accuracy on small items.
 
 ### Sorting plate (servos)
 
@@ -67,12 +79,31 @@ Wiring:
 | pin 5 (SCL) | SCL |
 | pin 6 (GND) | GND |
 
-Servos A, B, C go on PCA9685 channels 0, 1, 2. The servos are powered from a separate 6 V supply on the PCA9685's V+ terminal, not from the Pi. Enable I2C with `sudo raspi-config` first.
+Servos A, B, C go on PCA9685 channels 0, 1, 2. The servos are powered from a separate 5–6 V supply on the PCA9685's V+ terminal, not from the Pi. Enable I2C with `sudo raspi-config` first.
 
 ```bash
 python hardware/calibrate_servos.py   # find each servo's level angle
 python hardware/plate.py               # tilt into each bin
 ```
+
+### Status screen (LCD)
+
+The LCD shares the I2C bus with the PCA9685, so it plugs into the PCA9685's second header (GND, VCC, SDA, SCL) instead of the Pi. Running it from the 3.3 V VCC line keeps the Pi's I2C pins safe; turn the contrast screw on the backpack until the text shows. If you power it from 5 V instead, remove the backpack's I2C pull-up resistors or use a level shifter, since the Pi's pins are 3.3 V only.
+
+```bash
+i2cdetect -y 1                # expect 40 (PCA9685) and 27 or 3f (LCD)
+python hardware/lcd.py --addr 0x27
+```
+
+### Start on boot
+
+```bash
+bash deploy/install_service.sh            # sorts with --auto --servo --lcd --headless
+journalctl -u trashbin -f                 # watch its output
+bash deploy/install_service.sh --remove   # undo
+```
+
+It uses `best_ncnn_model/` if it exists, else `best.pt`, both in the repo folder. Calibrate the servos before enabling it.
 
 ## The model
 
@@ -91,6 +122,7 @@ A model fine-tuned on photos taken on the bin's own plate is planned.
 - [ ] Detector fine-tuned on open trash datasets plus photos from the bin
 - [x] Feedback loop that saves labelled photos from real use
 - [x] Servo plate driver and calibration tools (PCA9685)
+- [x] LCD status screen and start on boot
 - [ ] Custom dataset and fine-tuned model with a compost class
 - [ ] Load cell to detect items and log weight diverted
 - [ ] 3D-printable parts (STL files)
