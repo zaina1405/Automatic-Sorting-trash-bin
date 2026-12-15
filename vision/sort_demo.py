@@ -62,8 +62,13 @@ def to_bin(label: str) -> str:
     return CLASS_TO_BIN.get(label.lower(), "landfill")
 
 
-def choose_bin(result, threshold: float):
-    """Return (bin, label, conf, box_index). Unsure items go to landfill."""
+def choose_bin(result, threshold: float, margin: float = 0.0):
+    """Return (bin, label, conf, box_index).
+
+    Unsure items go to landfill: one wrong item in the blue bin can spoil a
+    whole load, while one recyclable in landfill costs very little. Unsure
+    means the best guess is under `threshold`, or a second guess for a
+    different bin is within `margin` of it (the model can't decide)."""
     boxes = result.boxes
     if boxes is None or len(boxes) == 0:
         return "none", None, 0.0, None
@@ -72,7 +77,14 @@ def choose_bin(result, threshold: float):
     conf = float(boxes.conf[i])
     if conf < threshold:
         return "landfill", label, conf, i
-    return to_bin(label), label, conf, i
+    bin_name = to_bin(label)
+    for j in range(len(boxes)):
+        if j == i:
+            continue
+        other = result.names[int(boxes.cls[j])]
+        if to_bin(other) != bin_name and conf - float(boxes.conf[j]) < margin:
+            return "landfill", label, conf, i
+    return bin_name, label, conf, i
 
 
 def yolo_line(cls_id: int, xywhn) -> str:
@@ -204,6 +216,8 @@ def main() -> None:
     ap.add_argument("--height", type=int, default=720, help="camera capture height")
     ap.add_argument("--threshold", type=float, default=0.50,
                     help="minimum confidence to sort out of landfill")
+    ap.add_argument("--margin", type=float, default=0.15,
+                    help="landfill it if a guess for another bin is this close to the best one")
     ap.add_argument("--min-conf", type=float, default=0.25,
                     help="minimum confidence to draw a box")
     ap.add_argument("--imgsz", type=int, default=640, help="model input size")
@@ -285,7 +299,7 @@ def run(args, cap, model, names, name_to_id, collector, watcher, plate, screen) 
         result = model.predict(frame, imgsz=args.imgsz, conf=args.min_conf,
                                verbose=False)[0]
         fps = 1.0 / max(time.time() - t0, 1e-6)
-        bin_name, label, conf, idx = choose_bin(result, args.threshold)
+        bin_name, label, conf, idx = choose_bin(result, args.threshold, args.margin)
 
         trigger = watcher.update(frame) if watcher else False
         if trigger and label is None:
@@ -320,7 +334,8 @@ def run(args, cap, model, names, name_to_id, collector, watcher, plate, screen) 
 
         print(f"SORT -> {bin_name.upper()} ({detail})")
         if screen:
-            screen.sorting(bin_name, label, conf)
+            unsure = bool(label) and bin_name == "landfill" and to_bin(label) != "landfill"
+            screen.sorting(bin_name, label, conf, unsure)
         if bin_name != "none":
             plate.dump(bin_name)
         if collector is None:

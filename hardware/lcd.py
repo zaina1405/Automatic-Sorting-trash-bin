@@ -77,8 +77,11 @@ class Screen:
         """Big smiley on the left, waiting message on the right."""
         self.show("\x00\x01  Ready!", "\x02\x03  Drop it in")
 
-    def sorting(self, bin_name: str, label: str | None, conf: float) -> None:
+    def sorting(self, bin_name: str, label: str | None, conf: float,
+                unsure: bool = False) -> None:
         detail = f"{label} {conf:.0%}" if label else "unknown item"
+        if unsure:
+            detail = f"unsure: {label}"
         self.show(f"> {bin_name.upper()}", detail)
 
     def close(self) -> None:
