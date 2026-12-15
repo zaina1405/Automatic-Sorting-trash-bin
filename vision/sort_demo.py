@@ -262,7 +262,7 @@ def main() -> None:
         if ok:
             watcher.set_reference(frame)
     if screen:
-        screen.show("Ready", "Drop an item in")
+        screen.idle()
     try:
         run(args, cap, model, names, name_to_id, collector, watcher, plate, screen)
     except KeyboardInterrupt:
@@ -306,7 +306,7 @@ def run(args, cap, model, names, name_to_id, collector, watcher, plate, screen) 
             cv2.imshow("Automatic Sorting Trash Bin", view)
             key = cv2.waitKey(1) & 0xFF
         if screen and watcher and watcher.state == "ready" and not trigger:
-            screen.show("Ready", "Drop an item in")
+            screen.idle()
         if key == ord("q"):
             break
         if key == ord("r") and watcher:
@@ -320,8 +320,7 @@ def run(args, cap, model, names, name_to_id, collector, watcher, plate, screen) 
 
         print(f"SORT -> {bin_name.upper()} ({detail})")
         if screen:
-            screen.show(f"{bin_name.upper()} {conf:.0%}" if label else bin_name.upper(),
-                        label or "unknown item")
+            screen.sorting(bin_name, label, conf)
         if bin_name != "none":
             plate.dump(bin_name)
         if collector is None:
