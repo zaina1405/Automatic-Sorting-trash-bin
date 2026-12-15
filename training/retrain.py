@@ -57,7 +57,12 @@ def main() -> None:
                     help="how many times to repeat your own photos in training")
     ap.add_argument("--val-frac", type=float, default=0.2)
     ap.add_argument("--epochs", type=int, default=30)
-    ap.add_argument("--batch", type=int, default=8)
+    ap.add_argument("--batch", type=int, default=8, help="lower it if the GPU runs out of memory")
+    ap.add_argument("--workers", type=int, default=2,
+                    help="image-loading processes; lower it if training crashes with "
+                         "'DataLoader worker exited unexpectedly' (out of RAM)")
+    ap.add_argument("--hours", type=float, default=0,
+                    help="stop after this many hours and keep the best model (0 = no limit)")
     ap.add_argument("--dry-run", action="store_true", help="write the yaml but don't train")
     args = ap.parse_args()
 
@@ -96,8 +101,12 @@ def main() -> None:
     if args.dry_run:
         return
 
+    # save_period keeps a checkpoint every 5 epochs; resume a crashed run with
+    #   yolo train resume model=runs/detect/<run>/weights/last.pt
     YOLO(args.weights).train(data=str(out_yaml), epochs=args.epochs, imgsz=640,
-                             batch=args.batch, patience=10, device=0)
+                             batch=args.batch, workers=args.workers, cache=False,
+                             time=args.hours or None, save_period=5,
+                             patience=10, device=0, project=str(dataset.parent / "runs"))
 
 
 if __name__ == "__main__":
