@@ -66,6 +66,29 @@ python vision/sort_demo.py --model best_ncnn_model --auto --servo
 
 A smaller `--imgsz` (e.g. 416) is faster again, at some cost to accuracy on small items.
 
+### Retraining with photos from the bin
+
+Photos saved by `sort_demo.py` (in `collected/`) can be added to the next training run on a GPU PC:
+
+```bash
+python training/retrain.py --dataset path/to/data --collected path/to/collected --weights path/to/best.pt
+```
+
+It holds out the newest 20% of your photos for validation, repeats your own photos in training so they aren't drowned out by the open dataset, adds new classes such as LANDFILL, and fine-tunes from your current model.
+
+Other datasets can be added with `--extra-dataset` (repeatable). They first need their class ids rewritten to match yours, and unwanted classes dropped:
+
+```bash
+python training/remap_dataset.py --base path/to/data --extra path/to/tissues --map "Tissues=BIODEGRADABLE"
+python training/retrain.py --dataset path/to/data --extra-dataset path/to/tissues_remapped --weights best.pt
+```
+
+For everyday objects that trash datasets skip (pens, forks, cans), `training/fetch_openimages.py` downloads boxed photos from [Open Images](https://storage.googleapis.com/openimages/web/index.html) in the same layout:
+
+```bash
+python training/fetch_openimages.py --out path/to/openimages --classes Pen Fork Spoon "Tin can" "Plastic bag"
+```
+
 ### Sorting plate (servos)
 
 Three servos under the plate tilt it toward one of the three bins (two go down, one goes up).
