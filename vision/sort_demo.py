@@ -9,6 +9,8 @@ image + YOLO label, so the bin builds its own dataset from real use.
     python vision/sort_demo.py --model best.pt --no-feedback   # just sort
     python vision/sort_demo.py --model best.pt --auto          # hands-free
     python vision/sort_demo.py --model best.pt --auto --servo  # and tilt the plate
+    python vision/sort_demo.py --model best.pt --auto --servo --no-feedback \
+        --lcd --headless                                       # no monitor needed
 
 Keys in the camera window:
     SPACE  sort the current item now, then answer in the terminal
@@ -196,8 +198,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--model", required=True, help="trained weights, e.g. best.pt")
     ap.add_argument("--camera", type=int, default=0, help="webcam index")
-    ap.add_argument("--width", type=int, default=640, help="camera capture width")
-    ap.add_argument("--height", type=int, default=480, help="camera capture height")
+    # 1280x720 uses the webcam's full 16:9 sensor; 640x480 crops the middle,
+    # which looks zoomed in. The model resizes to --imgsz anyway.
+    ap.add_argument("--width", type=int, default=1280, help="camera capture width")
+    ap.add_argument("--height", type=int, default=720, help="camera capture height")
     ap.add_argument("--threshold", type=float, default=0.50,
                     help="minimum confidence to sort out of landfill")
     ap.add_argument("--min-conf", type=float, default=0.25,
@@ -217,12 +221,20 @@ def main() -> None:
                     help="auto mode: fraction of the image that must change to count as an item")
     ap.add_argument("--stable-frames", type=int, default=3,
                     help="auto mode: still frames in a row before sorting")
+    ap.add_argument("--lcd", nargs="?", const="0x27", metavar="ADDR",
+                    help="show results on an I2C LCD (default address 0x27)")
+    ap.add_argument("--headless", action="store_true",
+                    help="no camera window, for running without a monitor; stop with Ctrl+C")
     args = ap.parse_args()
 
     # without --servo the plate runs in dry-run mode and just prints its moves
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware"))
     from plate import Plate
     plate = Plate(dry_run=not args.servo)
+    from lcd import Screen
+    screen = Screen(int(args.lcd, 16), dry_run=False) if args.lcd else None
+    if screen:
+        screen.show("Starting...")
 
     model = YOLO(args.model)
     names = model.names
@@ -236,6 +248,8 @@ def main() -> None:
     cap = cv2.VideoCapture(args.camera)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
+    # ask for MJPG: most USB webcams only manage ~10 fps at 720p uncompressed
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.camera}; try --camera 1")
 
@@ -247,6 +261,22 @@ def main() -> None:
         ok, frame = cap.read()
         if ok:
             watcher.set_reference(frame)
+    if screen:
+        screen.show("Ready", "Drop an item in")
+    try:
+        run(args, cap, model, names, name_to_id, collector, watcher, plate, screen)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        cap.release()
+        if not args.headless:
+            cv2.destroyAllWindows()
+        plate.home()
+        if screen:
+            screen.close()
+
+
+def run(args, cap, model, names, name_to_id, collector, watcher, plate, screen) -> None:
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -261,19 +291,22 @@ def main() -> None:
         if trigger and label is None:
             bin_name = "landfill"   # something landed that the model can't name
 
-        view = result.plot()
-        w = view.shape[1]
         detail = f"{label} {conf:.0%}" if label else "no item"
         if watcher:
             detail += f" | {watcher.state}"
-        cv2.rectangle(view, (0, 0), (w, 70), BIN_COLORS[bin_name], -1)
-        cv2.putText(view, bin_name.upper(), (10, 47),
-                    cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 3)
-        cv2.putText(view, f"{detail} | {fps:.1f} fps", (w - 400, 45),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
-        cv2.imshow("Automatic Sorting Trash Bin", view)
-
-        key = cv2.waitKey(1) & 0xFF
+        key = 255
+        if not args.headless:
+            view = result.plot()
+            w = view.shape[1]
+            cv2.rectangle(view, (0, 0), (w, 70), BIN_COLORS[bin_name], -1)
+            cv2.putText(view, bin_name.upper(), (10, 47),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 3)
+            cv2.putText(view, f"{detail} | {fps:.1f} fps", (w - 400, 45),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
+            cv2.imshow("Automatic Sorting Trash Bin", view)
+            key = cv2.waitKey(1) & 0xFF
+        if screen and watcher and watcher.state == "ready" and not trigger:
+            screen.show("Ready", "Drop an item in")
         if key == ord("q"):
             break
         if key == ord("r") and watcher:
@@ -286,6 +319,9 @@ def main() -> None:
             watcher.sorted_item()
 
         print(f"SORT -> {bin_name.upper()} ({detail})")
+        if screen:
+            screen.show(f"{bin_name.upper()} {conf:.0%}" if label else bin_name.upper(),
+                        label or "unknown item")
         if bin_name != "none":
             plate.dump(bin_name)
         if collector is None:
@@ -308,9 +344,6 @@ def main() -> None:
         collector.log([datetime.now().isoformat(timespec="seconds"), label or "",
                        f"{conf:.3f}", bin_name, correct, true_label or "", saved])
         print(f"saved ({saved})\n")
-
-    cap.release()
-    cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
