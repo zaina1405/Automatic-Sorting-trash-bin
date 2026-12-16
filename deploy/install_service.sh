@@ -11,6 +11,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 MODEL="best.pt"
 [ -d "$REPO/best_ncnn_model" ] && MODEL="best_ncnn_model"
+# add --cloud to use the cloud classifier (key in ~/.config/trashbin/openai.env)
 ARGS="--model $MODEL --auto --servo --no-feedback --lcd --headless"
 UNIT=/etc/systemd/system/trashbin.service
 
