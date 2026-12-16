@@ -32,7 +32,9 @@ BINS = {
     "organics": ("B", "C"),
     "landfill": ("C", "A"),
 }
-TILT_DEG = 20        # how far each servo moves from home when dumping
+TILT_DEG = 40        # how far each servo moves from home when dumping (--tilt)
+MAX_TILT_DEG = 90    # hard limit: past ~90 deg a horn arm passes straight down/up
+                     # and the pushrod starts pulling the plate back the other way
 DUMP_HOLD_S = 0.8    # time held tilted so the item slides off
 SETTLE_S = 0.5       # time to return level before the next item
 SHAKE_TIMES = 2      # quick wiggles at the end of a dump to free stuck items (0 = off)
@@ -43,8 +45,9 @@ PULSE_MIN_US, PULSE_MAX_US, TRAVEL_DEG = 500, 2500, 300
 
 
 class Plate:
-    def __init__(self, dry_run: bool = False):
+    def __init__(self, dry_run: bool = False, tilt: float = TILT_DEG):
         self.dry_run = dry_run
+        self.tilt = max(0, min(MAX_TILT_DEG, tilt))
         self.kit = None
         if not dry_run:
             from adafruit_servokit import ServoKit
@@ -67,7 +70,8 @@ class Plate:
         for name, s in SERVOS.items():
             self._set(name, s["home"])
 
-    def tilt_toward(self, bin_name: str, tilt: float = TILT_DEG) -> None:
+    def tilt_toward(self, bin_name: str, tilt: float | None = None) -> None:
+        tilt = self.tilt if tilt is None else tilt
         down = BINS[bin_name]
         for name, s in SERVOS.items():
             direction = -1 if name in down else +1   # 2 down, 1 up
@@ -76,9 +80,9 @@ class Plate:
     def shake(self, bin_name: str) -> None:
         """Ease off the tilt and back a few times to knock loose sticky items."""
         for _ in range(SHAKE_TIMES):
-            self.tilt_toward(bin_name, TILT_DEG - SHAKE_DEG)
+            self.tilt_toward(bin_name, self.tilt - SHAKE_DEG)
             time.sleep(SHAKE_S)
-            self.tilt_toward(bin_name, TILT_DEG)
+            self.tilt_toward(bin_name)
             time.sleep(SHAKE_S)
 
     def dump(self, bin_name: str) -> None:
@@ -95,8 +99,10 @@ if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description="Test the plate: dump into each bin.")
     ap.add_argument("--dry-run", action="store_true", help="print angles only")
+    ap.add_argument("--tilt", type=float, default=TILT_DEG,
+                    help=f"servo degrees from level when dumping (max {MAX_TILT_DEG})")
     args = ap.parse_args()
-    plate = Plate(dry_run=args.dry_run)
+    plate = Plate(dry_run=args.dry_run, tilt=args.tilt)
     for b in BINS:
         input(f"Enter to dump into {b}...")
         plate.dump(b)
