@@ -18,12 +18,15 @@ Keys in the camera window:
 
     r      (auto mode) re-capture the empty-plate reference
 
-Auto mode uses background subtraction, so it needs no extra sensor: with the
-plate empty at startup it saves a reference image, then triggers when enough
-of the picture differs from that reference and has stopped moving. That
-catches any item, even one the model doesn't recognise (which goes to
-landfill). After sorting it waits for the plate to look empty again.
-Keep the camera pointed at the plate with steady lighting.
+Auto mode (--auto) waits for the model to see something, then watches it for
+--hold seconds (3) and sorts into the bin most frames agreed on. A box that
+keeps flickering in and out is ignored as a hallucination, and frames that
+can't agree send the item to landfill. After a sort it waits --cooldown
+seconds (5) before looking again.
+
+--trigger motion instead compares each frame to a photo of the empty plate
+(taken at startup), so it also catches items the model can't box at all.
+It needs the camera fixed on the plate with steady lighting.
 
 Saved under --log-dir (default: collected/):
     images/*.jpg, labels/*.txt   YOLO-format training data
@@ -32,6 +35,7 @@ Saved under --log-dir (default: collected/):
 """
 import argparse
 import csv
+from collections import Counter
 import sys
 import time
 from datetime import datetime
@@ -139,6 +143,82 @@ def ask_feedback(names: dict, predicted: str | None, bin_name: str):
     return False, None
 
 
+class SortController:
+    """Auto mode: sort only after the model has agreed with itself for a while.
+
+        idle      nothing detected, do nothing
+        checking  a box appeared: collect a guess from every frame for `hold`
+                  seconds, so one odd frame (a hallucination) can't trigger
+        sorting   decided: the caller tips the plate
+        cooldown  wait `cooldown` seconds, then back to idle
+
+    The decision is the bin most frames voted for. If the box was missing in
+    too many frames it was probably a hallucination, so nothing happens. If
+    the frames disagree too much, the item goes to landfill."""
+
+    GONE_S = 1.0   # no box for this long while checking = the item left
+
+    def __init__(self, hold: float = 3.0, cooldown: float = 5.0,
+                 presence: float = 0.7, agree: float = 0.6):
+        self.hold, self.cooldown = hold, cooldown
+        self.presence, self.agree = presence, agree
+        self.state = "idle"
+        self.start = self.until = self.last_seen = 0.0
+        self.votes = []
+
+    def status(self, now: float) -> str:
+        if self.state == "checking":
+            return f"checking {now - self.start:.1f}/{self.hold:.0f}s"
+        if self.state == "cooldown":
+            return f"cooldown {max(0.0, self.until - now):.0f}s"
+        return self.state
+
+    def update(self, now: float, bin_name: str, label, conf: float):
+        """Feed one frame's best guess. Returns (bin, label, conf) once a
+        decision is made, else None."""
+        seen = label is not None
+        if self.state == "cooldown":
+            if now < self.until:
+                return None
+            self.state = "idle"
+        if self.state == "sorting":
+            return None
+        if self.state == "idle":
+            if not seen:
+                return None
+            self.state, self.start, self.votes = "checking", now, []
+        if seen:
+            self.last_seen = now
+            self.votes.append((bin_name, label, conf))
+        else:
+            self.votes.append(None)
+            if now - self.last_seen > self.GONE_S:
+                self.state = "idle"      # the item went away before we decided
+                return None
+        if now - self.start < self.hold:
+            return None
+        return self._decide()
+
+    def _decide(self):
+        hits = [v for v in self.votes if v]
+        if len(hits) < self.presence * len(self.votes):
+            print(f"ignored: a box in only {len(hits)}/{len(self.votes)} frames")
+            self.state = "idle"
+            return None
+        bin_name, n = Counter(b for b, _, _ in hits).most_common(1)[0]
+        in_bin = [(lab, c) for b, lab, c in hits if b == bin_name]
+        label = Counter(lab for lab, _ in in_bin).most_common(1)[0][0]
+        conf = sum(c for _, c in in_bin) / len(in_bin)
+        if n < self.agree * len(hits):
+            print(f"unsure: {bin_name} in only {n}/{len(hits)} frames -> landfill")
+            bin_name = "landfill"
+        self.state = "sorting"
+        return bin_name, label, conf
+
+    def sorted_item(self, now: float) -> None:
+        self.state, self.until = "cooldown", now + self.cooldown
+
+
 class PlateWatcher:
     """Detects an item landing by comparing frames to an empty-plate photo."""
 
@@ -231,6 +311,13 @@ def main() -> None:
                     help="tilt the plate into the chosen bin (needs the PCA9685)")
     ap.add_argument("--auto", action="store_true",
                     help="sort automatically when an item settles on the plate")
+    ap.add_argument("--trigger", choices=["detect", "motion"], default="detect",
+                    help="auto mode: 'detect' waits for the model to agree with itself "
+                         "for --hold seconds; 'motion' compares to an empty-plate photo")
+    ap.add_argument("--hold", type=float, default=3.0,
+                    help="auto mode (detect): seconds of steady guesses before sorting")
+    ap.add_argument("--cooldown", type=float, default=5.0,
+                    help="auto mode (detect): seconds to wait after a sort")
     ap.add_argument("--change", type=float, default=0.02,
                     help="auto mode: fraction of the image that must change to count as an item")
     ap.add_argument("--stable-frames", type=int, default=3,
@@ -274,7 +361,8 @@ def main() -> None:
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.camera}; try --camera 1")
 
-    watcher = PlateWatcher(args.change, args.stable_frames) if args.auto else None
+    ctrl = SortController(args.hold, args.cooldown) if args.auto and args.trigger == "detect" else None
+    watcher = PlateWatcher(args.change, args.stable_frames) if args.auto and not ctrl else None
     if watcher:
         print("Auto mode: keep the plate EMPTY for a moment while I take a reference.")
         for _ in range(10):        # let the camera's exposure settle
@@ -285,7 +373,7 @@ def main() -> None:
     if screen:
         screen.idle()
     try:
-        run(args, cap, model, names, name_to_id, collector, watcher, plate, screen)
+        run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, screen)
     except KeyboardInterrupt:
         pass
     finally:
@@ -297,7 +385,7 @@ def main() -> None:
             screen.close()
 
 
-def run(args, cap, model, names, name_to_id, collector, watcher, plate, screen) -> None:
+def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, screen) -> None:
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -308,12 +396,22 @@ def run(args, cap, model, names, name_to_id, collector, watcher, plate, screen) 
         fps = 1.0 / max(time.time() - t0, 1e-6)
         bin_name, label, conf, idx = choose_bin(result, args.threshold, args.margin)
 
-        trigger = watcher.update(frame) if watcher else False
-        if trigger and label is None:
-            bin_name = "landfill"   # something landed that the model can't name
+        now = time.time()
+        trigger = False
+        if ctrl:
+            decision = ctrl.update(now, bin_name, label, conf)
+            if decision:
+                trigger = True
+                bin_name, label, conf = decision
+        elif watcher:
+            trigger = watcher.update(frame)
+            if trigger and label is None:
+                bin_name = "landfill"   # something landed that the model can't name
 
         detail = f"{label} {conf:.0%}" if label else "no item"
-        if watcher:
+        if ctrl:
+            detail += f" | {ctrl.status(now)}"
+        elif watcher:
             detail += f" | {watcher.state}"
         key = 255
         if not args.headless:
@@ -328,8 +426,11 @@ def run(args, cap, model, names, name_to_id, collector, watcher, plate, screen) 
                 view = cv2.resize(view, (args.view_width, int(view.shape[0] * args.view_width / w)))
             cv2.imshow("Automatic Sorting Trash Bin", view)
             key = cv2.waitKey(1) & 0xFF
-        if screen and watcher and watcher.state == "ready" and not trigger:
-            screen.idle()
+        if screen and not trigger:
+            if (ctrl and ctrl.state == "idle") or (watcher and watcher.state == "ready"):
+                screen.idle()
+            elif ctrl and ctrl.state == "checking":
+                screen.show("Checking...", f"{label} {conf:.0%}" if label else "")
         if key == ord("q"):
             break
         if key == ord("r") and watcher:
@@ -347,6 +448,8 @@ def run(args, cap, model, names, name_to_id, collector, watcher, plate, screen) 
             screen.sorting(bin_name, label, conf, unsure)
         if bin_name != "none":
             plate.dump(bin_name)
+        if ctrl:
+            ctrl.sorted_item(time.time())   # cooldown starts once the plate is level again
         if collector is None:
             continue
 
