@@ -117,8 +117,16 @@ YOLO still spots the item and runs the 3-second check, then one cropped photo
 is sent to OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions)
 as a three-way choice (recycling / organics / landfill, with Toronto's rules
 in `vision/cloud_classifier.py`). Its answer picks the bin. Answers below
-`--cloud-threshold` (default 0.6) go to landfill, and if there's no internet
-or the call takes over 4 s, the bin uses the local model's answer instead.
+`--cloud-threshold` (default 0.6) go to landfill. The local model never makes
+the final call: if the cloud can't be reached (one retry, 4 s each) the item
+goes to landfill, or to the local model's guess with `--offline local`.
+
+With `--cloud` the trigger defaults to `hybrid`: a sort starts when the model
+has seen an item for 3 seconds *or* when something lands on the plate and
+stops moving, so items the local model can't see still reach the cloud. The
+same call checks that there really is an item, so a false alarm doesn't tilt
+the plate. Keep the plate empty for the first couple of seconds after
+starting; press `r` to retake the empty-plate photo.
 
 Put the API key in a file outside the repo. The sorter reads it from there,
 so it also works for the start-on-boot service:

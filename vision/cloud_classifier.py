@@ -106,7 +106,7 @@ class CloudClassifier:
             answers = {a.name: a for a in decision.answers}
             answer = answers.get("bin")
             if answer is None or answer.type != "choice":   # the model declined
-                print("cloud classifier refused; using the local model")
+                print("cloud classifier refused to answer")
                 return None
             out = {"bin": str(answer.choice), "bin_conf": float(answer.confidence),
                    "material": None, "material_conf": 0.0, "item_prob": 1.0}
@@ -119,7 +119,7 @@ class CloudClassifier:
                 out["item_prob"] = float(item.probability)
             return out
         except Exception as e:   # offline, timeout, bad key: let the caller fall back
-            print(f"cloud classifier failed ({type(e).__name__}: {e}); using the local model")
+            print(f"cloud classifier failed ({type(e).__name__}: {e})")
             return None
 
 
