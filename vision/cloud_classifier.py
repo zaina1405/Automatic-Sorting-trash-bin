@@ -66,13 +66,16 @@ class CloudClassifier:
                 model=MODEL,
                 input=[{"role": "user", "content": [
                     {"type": "input_text", "text": "Photo of the item on the plate."},
-                    {"type": "input_image", "image_url": url},
+                    {"type": "input_image", "image_url": url, "detail": "low"},
                 ]}],
                 questions=[{"type": "choice", "name": "bin",
                             "instructions": INSTRUCTIONS, "choices": CHOICES}],
             )
             answer = decision.answers[0]
-            return answer.choice, float(answer.confidence)
+            if answer.type != "choice":      # the model declined to answer
+                print("cloud classifier refused; using the local model")
+                return None
+            return str(answer.choice), float(answer.confidence)
         except Exception as e:   # offline, timeout, bad key: let the caller fall back
             print(f"cloud classifier failed ({type(e).__name__}: {e}); using the local model")
             return None

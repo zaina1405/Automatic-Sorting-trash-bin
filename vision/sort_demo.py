@@ -286,6 +286,29 @@ class PlateWatcher:
         self.state, self.still = "clearing", 0
 
 
+def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
+    """Let the cloud model pick the bin for the item the local model found.
+
+    The local model is often confidently wrong on things it never trained on,
+    so its confidence isn't used here: the cloud answer wins whenever there is
+    one. If the call fails, the local answer is kept."""
+    if screen:
+        screen.show("Thinking...", "asking cloud")
+    box = result.boxes.xywhn[idx] if idx is not None else None
+    t0 = time.time()
+    answer = args.cloud_client.classify(args.cloud_client.crop(frame, box))
+    if answer is None:
+        return local_bin, detail + " | cloud failed, local answer", "offline guess"
+    cloud_bin, cloud_conf = answer
+    took = time.time() - t0
+    lcd_line = f"cloud {cloud_conf:.0%}"
+    if cloud_conf < args.cloud_threshold:
+        print(f"cloud unsure: {cloud_bin} {cloud_conf:.0%} -> landfill")
+        cloud_bin, lcd_line = "landfill", "unsure"
+    agree = "agrees" if cloud_bin == local_bin else f"overrode {local_bin}"
+    return cloud_bin, f"cloud {cloud_conf:.0%} ({agree}, {took:.1f}s)", lcd_line
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--model", required=True, help="trained weights, e.g. best.pt")
@@ -329,6 +352,11 @@ def main() -> None:
                          'or an I2C backpack address like 0x27')
     ap.add_argument("--view-width", type=int, default=800,
                     help="width of the camera window in pixels")
+    ap.add_argument("--cloud", action="store_true",
+                    help="ask a cloud vision model which bin each item goes in "
+                         "(needs OPENAI_API_KEY; falls back to the local model if it fails)")
+    ap.add_argument("--cloud-threshold", type=float, default=0.6,
+                    help="cloud answers less sure than this go to landfill")
     ap.add_argument("--headless", action="store_true",
                     help="no camera window, for running without a monitor; stop with Ctrl+C")
     args = ap.parse_args()
@@ -341,6 +369,12 @@ def main() -> None:
     screen = Screen(args.lcd) if args.lcd else None
     if screen:
         screen.show("Starting...")
+
+    cloud = None
+    if args.cloud:
+        from cloud_classifier import CloudClassifier
+        cloud = CloudClassifier()
+    args.cloud_client = cloud
 
     model = YOLO(args.model)
     names = model.names
@@ -444,8 +478,12 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
         if watcher:
             watcher.sorted_item()
 
+        if args.cloud_client and bin_name != "none":
+            bin_name, detail, lcd_line = ask_cloud(args, frame, result, idx, bin_name, detail, screen)
         print(f"SORT -> {bin_name.upper()} ({detail})")
-        if screen:
+        if screen and args.cloud_client and bin_name != "none":
+            screen.show(f"> {bin_name.upper()}", lcd_line)
+        elif screen:
             unsure = bool(label) and bin_name == "landfill" and to_bin(label) != "landfill"
             screen.sorting(bin_name, label, conf, unsure)
         if bin_name != "none":

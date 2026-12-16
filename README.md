@@ -109,6 +109,27 @@ python hardware/calibrate_servos.py   # find each servo's level angle
 python hardware/plate.py               # tilt into each bin
 ```
 
+### Cloud second opinion (optional)
+
+The local model is good at *finding* an item but can be confidently wrong
+about *what* it is when it has never seen something like it. With `--cloud`,
+YOLO still spots the item and runs the 3-second check, then one cropped photo
+is sent to OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions)
+as a three-way choice (recycling / organics / landfill, with Toronto's rules
+in `vision/cloud_classifier.py`). Its answer picks the bin. Answers below
+`--cloud-threshold` (default 0.6) go to landfill, and if there's no internet
+or the call takes over 4 s, the bin uses the local model's answer instead.
+
+```bash
+pip install openai
+export OPENAI_API_KEY=sk-...        # keep this out of git
+python vision/sort_demo.py --model best_ncnn_model --auto --servo --no-feedback --lcd --cloud
+```
+
+It costs roughly a thousand input tokens per item, a small fraction of a
+cent. Photos of each item are sent to OpenAI, so don't use it where that
+isn't okay.
+
 ### Status screen (LCD)
 
 A 16x2 HD44780 character LCD shows a smiley while idle and the chosen bin after each sort. The plain 16-pin version is wired straight to the Pi in 4-bit mode:

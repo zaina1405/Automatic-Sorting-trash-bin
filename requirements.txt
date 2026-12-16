@@ -8,3 +8,5 @@ adafruit-circuitpython-servokit; platform_machine == "aarch64"
 # these are for an I2C backpack
 RPLCD; platform_machine == "aarch64"
 smbus2; platform_machine == "aarch64"
+# optional cloud classifier (vision/sort_demo.py --cloud)
+openai>=3.70
