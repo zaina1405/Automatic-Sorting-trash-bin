@@ -32,6 +32,13 @@ Saved under --log-dir (default: collected/):
     images/*.jpg, labels/*.txt   YOLO-format training data
     unlabeled/*.jpg              misses with no usable box: label these by hand
     decisions.csv                every decision, for measuring real accuracy
+
+In auto mode, every sort also saves the photo taken just before the plate
+tilts (turn off with --no-photo-log). With --cloud, the cloud model names the
+item's material too: when it is sure and agrees with its own bin choice, the
+photo is saved to images/ + labels/ with the local model's box and the cloud's
+class, ready for training/retrain.py. Everything else goes to unlabeled/.
+Each sort is logged in sorts.csv.
 """
 import argparse
 import csv
@@ -296,17 +303,44 @@ def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
         screen.show("Thinking...", "asking cloud")
     box = result.boxes.xywhn[idx] if idx is not None else None
     t0 = time.time()
-    answer = args.cloud_client.classify(args.cloud_client.crop(frame, box))
+    answer = args.cloud_client.classify(args.cloud_client.crop(frame, box), args.class_names)
     if answer is None:
-        return local_bin, detail + " | cloud failed, local answer", "offline guess"
-    cloud_bin, cloud_conf = answer
+        return local_bin, detail + " | cloud failed, local answer", "offline guess", None
+    cloud_bin, cloud_conf = answer["bin"], answer["bin_conf"]
     took = time.time() - t0
     lcd_line = f"cloud {cloud_conf:.0%}"
     if cloud_conf < args.cloud_threshold:
         print(f"cloud unsure: {cloud_bin} {cloud_conf:.0%} -> landfill")
         cloud_bin, lcd_line = "landfill", "unsure"
     agree = "agrees" if cloud_bin == local_bin else f"overrode {local_bin}"
-    return cloud_bin, f"cloud {cloud_conf:.0%} ({agree}, {took:.1f}s)", lcd_line
+    if answer["material"]:
+        agree += f", {answer['material']} {answer['material_conf']:.0%}"
+    return cloud_bin, f"cloud {cloud_conf:.0%} ({agree}, {took:.1f}s)", lcd_line, answer
+
+
+def log_sort(args, frame, result, idx, name_to_id, local, answer, final_bin) -> None:
+    """Save the photo of an item about to be sorted, as training data if possible.
+
+    It only becomes a label when the cloud is sure of the material AND that
+    material belongs in the bin the cloud picked; a wrong label teaches the
+    model the wrong thing, so anything doubtful goes to unlabeled/ instead."""
+    lines = []
+    material = answer["material"] if answer else None
+    if (material in name_to_id and idx is not None
+            and answer["material_conf"] >= args.cloud_threshold
+            and answer["bin_conf"] >= args.cloud_threshold
+            and to_bin(material) == answer["bin"]):
+        lines.append(yolo_line(name_to_id[material], result.boxes.xywhn[idx]))
+    stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    saved = args.photo_log.save(frame, lines, stem)
+    label, conf, local_bin = local
+    row = [stem, label or "", f"{conf:.3f}", local_bin,
+           answer["bin"] if answer else "", f"{answer['bin_conf']:.3f}" if answer else "",
+           material or "", f"{answer['material_conf']:.3f}" if material else "",
+           final_bin, saved, f"{stem}.jpg"]
+    with (Path(args.log_dir) / "sorts.csv").open("a", newline="") as f:
+        csv.writer(f).writerow(row)
+    print(f"photo saved ({saved}{': ' + material if lines else ''})")
 
 
 def main() -> None:
@@ -357,6 +391,8 @@ def main() -> None:
                          "(needs OPENAI_API_KEY; falls back to the local model if it fails)")
     ap.add_argument("--cloud-threshold", type=float, default=0.6,
                     help="cloud answers less sure than this go to landfill")
+    ap.add_argument("--no-photo-log", action="store_true",
+                    help="(auto mode) don't save a photo of every sorted item")
     ap.add_argument("--headless", action="store_true",
                     help="no camera window, for running without a monitor; stop with Ctrl+C")
     args = ap.parse_args()
@@ -384,6 +420,14 @@ def main() -> None:
             names = {**names, len(names): extra}
     name_to_id = {v: k for k, v in names.items()}
     collector = None if args.no_feedback else Collector(Path(args.log_dir))
+    args.class_names = list(names.values())
+    args.photo_log = None
+    if args.auto and not args.no_photo_log:
+        args.photo_log = Collector(Path(args.log_dir))
+        sorts_csv = Path(args.log_dir) / "sorts.csv"
+        if not sorts_csv.exists():
+            sorts_csv.write_text("time,local_label,local_conf,local_bin,cloud_bin,cloud_conf,"
+                                 "cloud_material,material_conf,final_bin,saved_as,file\n")
 
     cap = cv2.VideoCapture(args.camera)
     # ask for MJPG before the size: most USB webcams only manage a few fps at
@@ -478,8 +522,13 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
         if watcher:
             watcher.sorted_item()
 
+        local = (label, conf, bin_name)
+        answer = None
         if args.cloud_client and bin_name != "none":
-            bin_name, detail, lcd_line = ask_cloud(args, frame, result, idx, bin_name, detail, screen)
+            bin_name, detail, lcd_line, answer = ask_cloud(args, frame, result, idx, bin_name,
+                                                           detail, screen)
+        if args.photo_log and bin_name != "none":
+            log_sort(args, frame, result, idx, name_to_id, local, answer, bin_name)
         print(f"SORT -> {bin_name.upper()} ({detail})")
         if screen and args.cloud_client and bin_name != "none":
             screen.show(f"> {bin_name.upper()}", lcd_line)

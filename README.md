@@ -120,11 +120,28 @@ in `vision/cloud_classifier.py`). Its answer picks the bin. Answers below
 `--cloud-threshold` (default 0.6) go to landfill, and if there's no internet
 or the call takes over 4 s, the bin uses the local model's answer instead.
 
+Put the API key in a file outside the repo. The sorter reads it from there,
+so it also works for the start-on-boot service:
+
 ```bash
 pip install openai
-export OPENAI_API_KEY=sk-...        # keep this out of git
+mkdir -p ~/.config/trashbin
+nano ~/.config/trashbin/openai.env     # one line: OPENAI_API_KEY=sk-...
+chmod 600 ~/.config/trashbin/openai.env
 python vision/sort_demo.py --model best_ncnn_model --auto --servo --no-feedback --lcd --cloud
 ```
+
+**Learning from the cloud.** In auto mode every sort saves the photo taken
+just before the plate tilts. With `--cloud` the same request also asks which
+of the local model's classes the item is. When the cloud is sure and that
+class belongs in the bin it chose, the photo is saved to `collected/images/`
+and `collected/labels/` with the local model's box, so
+`training/retrain.py --collected collected` can learn from it. Doubtful ones
+go to `collected/unlabeled/` for you to label by hand, and every sort is
+listed in `collected/sorts.csv`. Look through the labeled photos before
+retraining: a wrong label teaches the model the wrong thing. Over a few
+retrains the local model should agree with the cloud more often (check the
+"agrees / overrode" column), and once it mostly agrees you can drop `--cloud`.
 
 It costs roughly a thousand input tokens per item, a small fraction of a
 cent. Photos of each item are sent to OpenAI, so don't use it where that
