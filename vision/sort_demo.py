@@ -330,6 +330,21 @@ def item_box(args, frame, result, idx):
     return watcher.item_box(frame) if watcher else None
 
 
+def dad_says(label, son_bin, dad_bin, lcd_line) -> str:
+    """The cloud is the parent, the local model the kid learning from it."""
+    if lcd_line == "unsure":
+        return lcd_line
+    if not label:
+        print(f"son: no idea. dad: {dad_bin.upper()}. Watch and learn, son.")
+        return "Dad sorted it"
+    if son_bin == dad_bin:
+        print(f"son: {son_bin.upper()} ({label}). dad: {dad_bin.upper()}. That's my boy.")
+        return "I got it right!"
+    print(f"son: {son_bin.upper()} ({label}). dad: no son, {dad_bin.upper()}. "
+          "See son, that's how you do it.")
+    return "Dad corrected me"
+
+
 def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
     """Let the cloud model pick the bin for the item the local model found.
 
@@ -459,6 +474,10 @@ def main() -> None:
     ap.add_argument("--offline", choices=["landfill", "local"], default="landfill",
                     help="with --cloud, what to do if the cloud can't be reached: "
                          "landfill (default) or use the local model's guess")
+    ap.add_argument("--independent", action="store_true",
+                    help="with --cloud, let the local model sort item types it has "
+                         "matched the cloud on (30+ sorts, 95%%+) without asking; "
+                         "see vision/report_card.py")
     ap.add_argument("--cloud-threshold", type=float, default=0.6,
                     help="cloud answers less sure than this go to landfill")
     ap.add_argument("--no-photo-log", action="store_true",
@@ -485,6 +504,9 @@ def main() -> None:
         from cloud_classifier import CloudClassifier
         cloud = CloudClassifier()
     args.cloud_client = cloud
+    if cloud:
+        from report_card import Trust
+        args.trust = Trust(Path(args.log_dir) / "sorts.csv")
 
     model = YOLO(args.model)
     names = model.names
@@ -629,8 +651,18 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
         local = (label, conf, bin_name)
         answer = None
         if args.cloud_client and bin_name != "none":
-            bin_name, detail, lcd_line, answer = ask_cloud(args, frame, result, idx, bin_name,
-                                                           detail, screen)
+            if args.independent and label and args.trust.trusted(label, conf, args.threshold):
+                # the student has earned it for this kind of item: no cloud call
+                print(f"son: {bin_name.upper()} ({label}), handled it on his own")
+                detail += " | sorted alone, no cloud"
+                lcd_line = "on my own!"
+            else:
+                son_bin = bin_name
+                bin_name, detail, lcd_line, answer = ask_cloud(args, frame, result, idx, bin_name,
+                                                               detail, screen)
+                if answer and bin_name != "none":
+                    args.trust.record(label, son_bin, bin_name)
+                    lcd_line = dad_says(label, son_bin, bin_name, lcd_line)
         if args.photo_log and (bin_name != "none" or answer):
             log_sort(args, frame, result, idx, name_to_id, local, answer, bin_name)
         if bin_name == "none" and answer:

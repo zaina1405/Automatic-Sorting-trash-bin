@@ -151,6 +151,15 @@ retraining: a wrong label teaches the model the wrong thing. Over a few
 retrains the local model should agree with the cloud more often (check the
 "agrees / overrode" column), and once it mostly agrees you can drop `--cloud`.
 
+Think of it as teacher and student: the local model guesses, the cloud makes
+the real call, and the terminal says which ("son: RECYCLING. dad: no son,
+ORGANICS. See son, that's how you do it."). `python vision/report_card.py`
+shows, per item type, how often the local model matched the cloud. With
+`--independent`, item types it has matched on at least 30 sorts at 95% or
+more are sorted without a cloud call (it still checks 1 in 10 of them), so
+the cloud bill shrinks as the local model improves. Its own unchecked answers
+are never saved as labels, so it can't teach itself its own mistakes.
+
 It costs roughly a thousand input tokens per item, a small fraction of a
 cent. Photos of each item are sent to OpenAI, so don't use it where that
 isn't okay.
