@@ -241,9 +241,10 @@ class PlateWatcher:
     def __init__(self, change: float, stable_frames: int):
         self.change, self.stable_frames = change, stable_frames
         self.reference = None
+        self.empty = None               # the startup photo of the truly empty plate
         self.prev = None
         self.still = 0
-        self.state = "ready"            # ready -> (sort) -> clearing -> ready
+        self.state = "ready"            # ready -> (sort) -> settling -> ready
 
     def _prep(self, frame):
         g = cv2.cvtColor(cv2.resize(frame, self.SIZE), cv2.COLOR_BGR2GRAY)
@@ -254,6 +255,8 @@ class PlateWatcher:
 
     def set_reference(self, frame) -> None:
         self.reference = self._prep(frame).astype("float32")
+        if self.empty is None:
+            self.empty = self.reference.copy()
 
     def update(self, frame) -> bool:
         """Feed one frame. Returns True once when a settled item should be sorted."""
@@ -265,6 +268,15 @@ class PlateWatcher:
         moving = self.prev is not None and self._frac(g, self.prev) > self.MOTION
         self.prev = g
 
+        if self.state == "settling":
+            # after a sort (or a false alarm) wait for the scene to stop moving,
+            # then take whatever is there now as the new "empty" picture, so a
+            # stuck item or a lighting change can't jam it like before
+            self.still = 0 if moving else self.still + 1
+            if self.still >= 2 * self.stable_frames:
+                self.set_reference(frame)
+                self.state, self.still = "ready", 0
+            return False
         if not occupied:
             # slowly follow lighting changes while the plate is empty
             cv2.accumulateWeighted(g.astype("float32"), self.reference, 0.05)
@@ -272,6 +284,11 @@ class PlateWatcher:
             self.state = "ready"
             return False
         if self.state != "ready":
+            return False
+        if self._frac(g, cv2.convertScaleAbs(self.empty)) <= self.change:
+            # back to the empty plate we started with (e.g. a stuck item fell
+            # off after a sort): nothing new arrived, so don't sort
+            self.reference = self.empty.copy()
             return False
         self.still = 0 if moving else self.still + 1
         return self.still >= self.stable_frames
@@ -295,7 +312,7 @@ class PlateWatcher:
         return ((x + w / 2) / W, (y + h / 2) / H, w / W, h / H)
 
     def sorted_item(self) -> None:
-        self.state, self.still = "clearing", 0
+        self.state, self.still = "settling", 0
 
 
 def dance(plate, screen, why: str) -> None:
@@ -305,19 +322,45 @@ def dance(plate, screen, why: str) -> None:
     plate.dance()
 
 
+def item_box(args, frame, result, idx):
+    """The model's box if it drew one, else the area that changed (motion mode)."""
+    if idx is not None:
+        return result.boxes.xywhn[idx]
+    watcher = getattr(args, "watcher", None)
+    return watcher.item_box(frame) if watcher else None
+
+
+def dad_says(label, son_bin, dad_bin) -> None:
+    if not label:
+        print(f"son: no idea. dad: {dad_bin.upper()}. Watch and learn, son.")
+    elif son_bin == dad_bin:
+        print(f"son: {son_bin.upper()} ({label}). dad: {dad_bin.upper()}. That's my boy.")
+    else:
+        print(f"son: {son_bin.upper()} ({label}). dad: no son, {dad_bin.upper()}. "
+              "See son, that's how you do it.")
+
+
 def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
     """Let the cloud model pick the bin for the item the local model found.
 
-    The local model is often confidently wrong on things it never trained on,
-    so its confidence isn't used here: the cloud answer wins whenever there is
-    one. If the call fails, the local answer is kept."""
+    The local model only decides *that* something is there; the cloud always
+    makes the final call. If the cloud can't be reached (after one retry) the
+    item goes to landfill, unless --offline local says to trust the local
+    model instead."""
     if screen:
         screen.show("Thinking...", "asking cloud")
-    box = result.boxes.xywhn[idx] if idx is not None else None
+    box = item_box(args, frame, result, idx)
     t0 = time.time()
-    answer = args.cloud_client.classify(args.cloud_client.crop(frame, box), args.class_names)
+    crop = args.cloud_client.crop(frame, box)
+    answer = args.cloud_client.classify(crop, args.class_names)
     if answer is None:
-        return local_bin, detail + " | cloud failed, local answer", "offline guess", None
+        answer = args.cloud_client.classify(crop, args.class_names)   # one retry
+    if answer is None:
+        if args.offline == "local":
+            return local_bin, detail + " | cloud failed, local answer", "offline guess", None
+        return "landfill", detail + " | cloud failed -> landfill", "no internet", None
+    if answer["item_prob"] < 0.5:
+        return "none", f"cloud: plate looks empty ({answer['item_prob']:.0%} item), not sorting", "", answer
     cloud_bin, cloud_conf = answer["bin"], answer["bin_conf"]
     took = time.time() - t0
     lcd_line = f"cloud {cloud_conf:.0%}"
@@ -338,13 +381,30 @@ def log_sort(args, frame, result, idx, name_to_id, local, answer, final_bin) -> 
     model the wrong thing, so anything doubtful goes to unlabeled/ instead."""
     lines = []
     material = answer["material"] if answer else None
-    if (material in name_to_id and idx is not None
+    stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    if final_bin == "none":
+        if answer["item_prob"] <= 0.2:
+            # a false alarm on an empty plate: save it as a background image
+            # (empty label file), which teaches the model there's nothing there
+            cv2.imwrite(str(args.photo_log.images / f"{stem}.jpg"), frame)
+            (args.photo_log.labels / f"{stem}.txt").write_text("")
+            saved, material = "background", None
+        else:
+            saved = args.photo_log.save(frame, [], stem)
+        write_sort_row(args, stem, local, answer, None, final_bin, saved)
+        print(f"photo saved ({saved})")
+        return
+    if (material in name_to_id and item_box(args, frame, result, idx) is not None
             and answer["material_conf"] >= args.cloud_threshold
             and answer["bin_conf"] >= args.cloud_threshold
             and to_bin(material) == answer["bin"]):
-        lines.append(yolo_line(name_to_id[material], result.boxes.xywhn[idx]))
-    stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        lines.append(yolo_line(name_to_id[material], item_box(args, frame, result, idx)))
     saved = args.photo_log.save(frame, lines, stem)
+    write_sort_row(args, stem, local, answer, material, final_bin, saved)
+    print(f"photo saved ({saved}{': ' + material if lines else ''})")
+
+
+def write_sort_row(args, stem, local, answer, material, final_bin, saved) -> None:
     label, conf, local_bin = local
     row = [stem, label or "", f"{conf:.3f}", local_bin,
            answer["bin"] if answer else "", f"{answer['bin_conf']:.3f}" if answer else "",
@@ -352,7 +412,6 @@ def log_sort(args, frame, result, idx, name_to_id, local, answer, final_bin) -> 
            final_bin, saved, f"{stem}.jpg"]
     with (Path(args.log_dir) / "sorts.csv").open("a", newline="") as f:
         csv.writer(f).writerow(row)
-    print(f"photo saved ({saved}{': ' + material if lines else ''})")
 
 
 def main() -> None:
@@ -369,6 +428,9 @@ def main() -> None:
                     help="landfill it if a guess for another bin is this close to the best one")
     ap.add_argument("--min-conf", type=float, default=0.25,
                     help="minimum confidence to draw a box")
+    ap.add_argument("--trigger-conf", type=float, default=0.4,
+                    help="(auto mode) boxes weaker than this don't count as an item "
+                         "being there, so faint false boxes can't start a sort")
     ap.add_argument("--imgsz", type=int, default=640, help="model input size")
     ap.add_argument("--extra-classes", default="LANDFILL",
                     help="comma-separated new classes you can label that the model "
@@ -382,9 +444,12 @@ def main() -> None:
                     help="servo degrees from level when dumping (max 90)")
     ap.add_argument("--auto", action="store_true",
                     help="sort automatically when an item settles on the plate")
-    ap.add_argument("--trigger", choices=["detect", "motion"], default="detect",
+    ap.add_argument("--trigger", choices=["detect", "motion", "hybrid"], default=None,
                     help="auto mode: 'detect' waits for the model to agree with itself "
-                         "for --hold seconds; 'motion' compares to an empty-plate photo")
+                         "for --hold seconds; 'motion' compares to an empty-plate photo, "
+                         "so it reacts to anything, even items the model can't see "
+                         "(best with --cloud); 'hybrid' sorts on whichever fires "
+                         "first. Default: hybrid with --cloud, else detect")
     ap.add_argument("--hold", type=float, default=3.0,
                     help="auto mode (detect): seconds of steady guesses before sorting")
     ap.add_argument("--cooldown", type=float, default=5.0,
@@ -401,6 +466,13 @@ def main() -> None:
     ap.add_argument("--cloud", action="store_true",
                     help="ask a cloud vision model which bin each item goes in "
                          "(needs OPENAI_API_KEY; falls back to the local model if it fails)")
+    ap.add_argument("--offline", choices=["landfill", "local"], default="landfill",
+                    help="with --cloud, what to do if the cloud can't be reached: "
+                         "landfill (default) or use the local model's guess")
+    ap.add_argument("--independent", action="store_true",
+                    help="with --cloud, let the local model sort item types it has "
+                         "matched the cloud on (30+ sorts, 95%%+) without asking; "
+                         "see vision/report_card.py")
     ap.add_argument("--cloud-threshold", type=float, default=0.6,
                     help="cloud answers less sure than this go to landfill")
     ap.add_argument("--no-photo-log", action="store_true",
@@ -427,6 +499,9 @@ def main() -> None:
         from cloud_classifier import CloudClassifier
         cloud = CloudClassifier()
     args.cloud_client = cloud
+    if cloud:
+        from report_card import Trust
+        args.trust = Trust(Path(args.log_dir) / "sorts.csv")
 
     model = YOLO(args.model)
     names = model.names
@@ -437,8 +512,10 @@ def main() -> None:
     name_to_id = {v: k for k, v in names.items()}
     collector = None if args.no_feedback else Collector(Path(args.log_dir))
     args.class_names = list(names.values())
+    if args.trigger is None:
+        args.trigger = "hybrid" if args.cloud else "detect"
     args.fun = None
-    if args.auto and args.trigger == "detect" and not args.no_fun:
+    if args.auto and args.trigger in ("detect", "hybrid") and not args.no_fun:
         from idle_fun import IdleFun
         args.fun = IdleFun(dance_after=args.idle_dance)
     args.photo_log = None
@@ -461,8 +538,11 @@ def main() -> None:
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.camera}; try --camera 1")
 
-    ctrl = SortController(args.hold, args.cooldown) if args.auto and args.trigger == "detect" else None
-    watcher = PlateWatcher(args.change, args.stable_frames) if args.auto and not ctrl else None
+    ctrl = (SortController(args.hold, args.cooldown)
+            if args.auto and args.trigger in ("detect", "hybrid") else None)
+    watcher = (PlateWatcher(args.change, args.stable_frames)
+               if args.auto and args.trigger in ("motion", "hybrid") else None)
+    args.watcher = watcher
     if watcher:
         print("Auto mode: keep the plate EMPTY for a moment while I take a reference.")
         for _ in range(10):        # let the camera's exposure settle
@@ -501,26 +581,35 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
         fun = args.fun
         if fun and ctrl.state in ("idle", "checking") and fun.saw_dance_code(frame):
             ctrl.sorted_item(now)   # don't try to sort the QR card itself
+            if watcher:
+                watcher.sorted_item()
             if now - getattr(fun, "last_qr_dance", 0) > 20:
                 fun.last_qr_dance = now
                 dance(plate, screen, "QR code")
-        elif ctrl:
-            decision = ctrl.update(now, bin_name, label, conf)
-            if decision:
-                trigger = True
-                bin_name, label, conf = decision
-            elif fun and fun.update_idle(now, ctrl.state == "idle" and label is None):
-                dance(plate, screen, "idle too long")
-        elif watcher:
-            trigger = watcher.update(frame)
-            if trigger and label is None:
-                bin_name = "landfill"   # something landed that the model can't name
+        else:
+            if ctrl:    # the model has seen the same thing for --hold seconds
+                seen = label is not None and conf >= args.trigger_conf
+                decision = ctrl.update(now, bin_name if seen else "none",
+                                       label if seen else None, conf)
+                if decision:
+                    trigger = True
+                    bin_name, label, conf = decision
+            if watcher and not trigger:   # something landed and stopped moving
+                if watcher.update(frame) and (not ctrl or ctrl.state in ("idle", "checking")):
+                    trigger = True
+                    if label is None:
+                        bin_name = "landfill"   # something the model can't name
+            if fun and not trigger:
+                quiet = (ctrl.state == "idle" and label is None
+                         and (not watcher or watcher.state == "ready"))
+                if fun.update_idle(now, quiet):
+                    dance(plate, screen, "idle too long")
 
         detail = f"{label} {conf:.0%}" if label else "no item"
         if ctrl:
             detail += f" | {ctrl.status(now)}"
-        elif watcher:
-            detail += f" | {watcher.state}"
+        if watcher:
+            detail += f" | plate {watcher.state}"
         key = 255
         if not args.headless:
             view = result.plot()
@@ -545,6 +634,7 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
         if key == ord("q"):
             break
         if key == ord("r") and watcher:
+            watcher.empty = None
             watcher.set_reference(frame)
             print("reference updated")
             continue
@@ -556,12 +646,29 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
         local = (label, conf, bin_name)
         answer = None
         if args.cloud_client and bin_name != "none":
-            bin_name, detail, lcd_line, answer = ask_cloud(args, frame, result, idx, bin_name,
-                                                           detail, screen)
-        if args.photo_log and bin_name != "none":
+            if args.independent and label and args.trust.trusted(label, conf, args.threshold):
+                # the student has earned it for this kind of item: no cloud call
+                print(f"son: {bin_name.upper()} ({label}), handled it on his own")
+                detail += " | sorted alone, no cloud"
+                lcd_line = f"{label} {conf:.0%}"
+            else:
+                son_bin = bin_name
+                bin_name, detail, lcd_line, answer = ask_cloud(args, frame, result, idx, bin_name,
+                                                               detail, screen)
+                if answer and bin_name != "none":
+                    args.trust.record(label, son_bin, bin_name)
+                    dad_says(label, son_bin, bin_name)
+        if args.photo_log and (bin_name != "none" or answer):
             log_sort(args, frame, result, idx, name_to_id, local, answer, bin_name)
-        print(f"SORT -> {bin_name.upper()} ({detail})")
-        if screen and args.cloud_client and bin_name != "none":
+        if bin_name == "none" and answer:
+            print(detail)
+            if screen:
+                screen.show("Nothing there?", "not sorting")
+        else:
+            print(f"SORT -> {bin_name.upper()} ({detail})")
+        if bin_name == "none" and answer:
+            pass
+        elif screen and args.cloud_client:
             screen.show(f"> {bin_name.upper()}", lcd_line)
         elif screen:
             unsure = bool(label) and bin_name == "landfill" and to_bin(label) != "landfill"

@@ -55,6 +55,10 @@ CHOICES = [
      "description": "Garbage: chip bags and candy wrappers, plastic cutlery and straws, "
                     "pens, styrofoam, anything dirty, mixed-material or unclear."},
 ]
+# catches the local model "seeing" an item on an empty plate
+ITEM_CHECK = ("Is there an actual object in this photo that someone has put down to "
+              "throw away? Answer false for an empty plate, a shadow, a reflection, "
+              "a pattern, or only the background.")
 INSTRUCTIONS = ("A single item has been placed on a sorting plate. Which Toronto bin "
                 "does it belong in? If you can't tell what it is, choose landfill.")
 
@@ -83,8 +87,9 @@ class CloudClassifier:
     def classify(self, image, classes=()):
         """Ask for the bin and, if classes are given, the material.
 
-        Returns {"bin", "bin_conf", "material", "material_conf"} (material is
-        None when not asked or refused), or None if the call failed."""
+        Returns {"bin", "bin_conf", "material", "material_conf", "item_prob"}
+        (material is None when not asked or refused; item_prob is the chance
+        that there is really an item on the plate), or None if the call failed."""
         ok, jpg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 85])
         if not ok:
             return None
@@ -98,23 +103,29 @@ class CloudClassifier:
                 ]}],
                 questions=questions(classes),
             )
-            answer = decision.answers[0]
-            if answer.type != "choice":      # the model declined to answer
-                print("cloud classifier refused; using the local model")
+            answers = {a.name: a for a in decision.answers}
+            answer = answers.get("bin")
+            if answer is None or answer.type != "choice":   # the model declined
+                print("cloud classifier refused to answer")
                 return None
             out = {"bin": str(answer.choice), "bin_conf": float(answer.confidence),
-                   "material": None, "material_conf": 0.0}
-            if len(decision.answers) > 1 and decision.answers[1].type == "choice":
-                out["material"] = str(decision.answers[1].choice)
-                out["material_conf"] = float(decision.answers[1].confidence)
+                   "material": None, "material_conf": 0.0, "item_prob": 1.0}
+            material = answers.get("material")
+            if material is not None and material.type == "choice":
+                out["material"] = str(material.choice)
+                out["material_conf"] = float(material.confidence)
+            item = answers.get("item")
+            if item is not None and item.type == "predicate":
+                out["item_prob"] = float(item.probability)
             return out
         except Exception as e:   # offline, timeout, bad key: let the caller fall back
-            print(f"cloud classifier failed ({type(e).__name__}: {e}); using the local model")
+            print(f"cloud classifier failed ({type(e).__name__}: {e})")
             return None
 
 
 def questions(classes) -> list:
-    qs = [{"type": "choice", "name": "bin", "instructions": INSTRUCTIONS, "choices": CHOICES}]
+    qs = [{"type": "choice", "name": "bin", "instructions": INSTRUCTIONS, "choices": CHOICES},
+          {"type": "predicate", "name": "item", "instructions": ITEM_CHECK}]
     if len(classes) >= 2:
         choices = []
         for name in classes:
