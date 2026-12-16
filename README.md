@@ -117,7 +117,7 @@ A 16x2 HD44780 character LCD shows a smiley while idle and the chosen bin after 
 | --- | --- |
 | 1 VSS, 5 RW | GND |
 | 2 VDD | 5 V (Pi pin 2) |
-| 3 V0 (contrast) | GND, or the middle of a 10k pot |
+| 3 V0 (contrast) | middle leg of a 10k potentiometer (outer legs to 5 V and GND) |
 | 4 RS | GPIO22 (pin 15) |
 | 6 E | GPIO17 (pin 11) |
 | 11 D4 / 12 D5 / 13 D6 / 14 D7 | GPIO25 / 24 / 23 / 18 (pins 22 / 18 / 16 / 12) |
