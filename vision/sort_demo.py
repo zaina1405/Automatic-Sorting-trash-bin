@@ -243,7 +243,7 @@ class PlateWatcher:
         self.reference = None
         self.prev = None
         self.still = 0
-        self.state = "ready"            # ready -> (sort) -> clearing -> ready
+        self.state = "ready"            # ready -> (sort) -> settling -> ready
 
     def _prep(self, frame):
         g = cv2.cvtColor(cv2.resize(frame, self.SIZE), cv2.COLOR_BGR2GRAY)
@@ -265,6 +265,15 @@ class PlateWatcher:
         moving = self.prev is not None and self._frac(g, self.prev) > self.MOTION
         self.prev = g
 
+        if self.state == "settling":
+            # after a sort (or a false alarm) wait for the scene to stop moving,
+            # then take whatever is there now as the new "empty" picture, so a
+            # stuck item or a lighting change can't jam it like before
+            self.still = 0 if moving else self.still + 1
+            if self.still >= 2 * self.stable_frames:
+                self.set_reference(frame)
+                self.state, self.still = "ready", 0
+            return False
         if not occupied:
             # slowly follow lighting changes while the plate is empty
             cv2.accumulateWeighted(g.astype("float32"), self.reference, 0.05)
@@ -295,7 +304,7 @@ class PlateWatcher:
         return ((x + w / 2) / W, (y + h / 2) / H, w / W, h / H)
 
     def sorted_item(self) -> None:
-        self.state, self.still = "clearing", 0
+        self.state, self.still = "settling", 0
 
 
 def dance(plate, screen, why: str) -> None:
@@ -303,6 +312,14 @@ def dance(plate, screen, why: str) -> None:
     if screen:
         screen.show("\x00\x01 Dance time!", "\x02\x03")
     plate.dance()
+
+
+def item_box(args, frame, result, idx):
+    """The model's box if it drew one, else the area that changed (motion mode)."""
+    if idx is not None:
+        return result.boxes.xywhn[idx]
+    watcher = getattr(args, "watcher", None)
+    return watcher.item_box(frame) if watcher else None
 
 
 def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
@@ -313,7 +330,7 @@ def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
     one. If the call fails, the local answer is kept."""
     if screen:
         screen.show("Thinking...", "asking cloud")
-    box = result.boxes.xywhn[idx] if idx is not None else None
+    box = item_box(args, frame, result, idx)
     t0 = time.time()
     answer = args.cloud_client.classify(args.cloud_client.crop(frame, box), args.class_names)
     if answer is None:
@@ -353,11 +370,11 @@ def log_sort(args, frame, result, idx, name_to_id, local, answer, final_bin) -> 
         write_sort_row(args, stem, local, answer, None, final_bin, saved)
         print(f"photo saved ({saved})")
         return
-    if (material in name_to_id and idx is not None
+    if (material in name_to_id and item_box(args, frame, result, idx) is not None
             and answer["material_conf"] >= args.cloud_threshold
             and answer["bin_conf"] >= args.cloud_threshold
             and to_bin(material) == answer["bin"]):
-        lines.append(yolo_line(name_to_id[material], result.boxes.xywhn[idx]))
+        lines.append(yolo_line(name_to_id[material], item_box(args, frame, result, idx)))
     saved = args.photo_log.save(frame, lines, stem)
     write_sort_row(args, stem, local, answer, material, final_bin, saved)
     print(f"photo saved ({saved}{': ' + material if lines else ''})")
@@ -405,7 +422,9 @@ def main() -> None:
                     help="sort automatically when an item settles on the plate")
     ap.add_argument("--trigger", choices=["detect", "motion"], default="detect",
                     help="auto mode: 'detect' waits for the model to agree with itself "
-                         "for --hold seconds; 'motion' compares to an empty-plate photo")
+                         "for --hold seconds; 'motion' compares to an empty-plate photo, "
+                         "so it reacts to anything, even items the model can't see "
+                         "(best with --cloud)")
     ap.add_argument("--hold", type=float, default=3.0,
                     help="auto mode (detect): seconds of steady guesses before sorting")
     ap.add_argument("--cooldown", type=float, default=5.0,
@@ -484,6 +503,7 @@ def main() -> None:
 
     ctrl = SortController(args.hold, args.cooldown) if args.auto and args.trigger == "detect" else None
     watcher = PlateWatcher(args.change, args.stable_frames) if args.auto and not ctrl else None
+    args.watcher = watcher
     if watcher:
         print("Auto mode: keep the plate EMPTY for a moment while I take a reference.")
         for _ in range(10):        # let the camera's exposure settle
