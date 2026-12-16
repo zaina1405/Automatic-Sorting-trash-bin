@@ -318,6 +318,8 @@ def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
     answer = args.cloud_client.classify(args.cloud_client.crop(frame, box), args.class_names)
     if answer is None:
         return local_bin, detail + " | cloud failed, local answer", "offline guess", None
+    if answer["item_prob"] < 0.5:
+        return "none", f"cloud: plate looks empty ({answer['item_prob']:.0%} item), not sorting", "", answer
     cloud_bin, cloud_conf = answer["bin"], answer["bin_conf"]
     took = time.time() - t0
     lcd_line = f"cloud {cloud_conf:.0%}"
@@ -338,13 +340,30 @@ def log_sort(args, frame, result, idx, name_to_id, local, answer, final_bin) -> 
     model the wrong thing, so anything doubtful goes to unlabeled/ instead."""
     lines = []
     material = answer["material"] if answer else None
+    stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    if final_bin == "none":
+        if answer["item_prob"] <= 0.2:
+            # a false alarm on an empty plate: save it as a background image
+            # (empty label file), which teaches the model there's nothing there
+            cv2.imwrite(str(args.photo_log.images / f"{stem}.jpg"), frame)
+            (args.photo_log.labels / f"{stem}.txt").write_text("")
+            saved, material = "background", None
+        else:
+            saved = args.photo_log.save(frame, [], stem)
+        write_sort_row(args, stem, local, answer, None, final_bin, saved)
+        print(f"photo saved ({saved})")
+        return
     if (material in name_to_id and idx is not None
             and answer["material_conf"] >= args.cloud_threshold
             and answer["bin_conf"] >= args.cloud_threshold
             and to_bin(material) == answer["bin"]):
         lines.append(yolo_line(name_to_id[material], result.boxes.xywhn[idx]))
-    stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     saved = args.photo_log.save(frame, lines, stem)
+    write_sort_row(args, stem, local, answer, material, final_bin, saved)
+    print(f"photo saved ({saved}{': ' + material if lines else ''})")
+
+
+def write_sort_row(args, stem, local, answer, material, final_bin, saved) -> None:
     label, conf, local_bin = local
     row = [stem, label or "", f"{conf:.3f}", local_bin,
            answer["bin"] if answer else "", f"{answer['bin_conf']:.3f}" if answer else "",
@@ -352,7 +371,6 @@ def log_sort(args, frame, result, idx, name_to_id, local, answer, final_bin) -> 
            final_bin, saved, f"{stem}.jpg"]
     with (Path(args.log_dir) / "sorts.csv").open("a", newline="") as f:
         csv.writer(f).writerow(row)
-    print(f"photo saved ({saved}{': ' + material if lines else ''})")
 
 
 def main() -> None:
@@ -369,6 +387,9 @@ def main() -> None:
                     help="landfill it if a guess for another bin is this close to the best one")
     ap.add_argument("--min-conf", type=float, default=0.25,
                     help="minimum confidence to draw a box")
+    ap.add_argument("--trigger-conf", type=float, default=0.4,
+                    help="(auto mode) boxes weaker than this don't count as an item "
+                         "being there, so faint false boxes can't start a sort")
     ap.add_argument("--imgsz", type=int, default=640, help="model input size")
     ap.add_argument("--extra-classes", default="LANDFILL",
                     help="comma-separated new classes you can label that the model "
@@ -505,7 +526,9 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
                 fun.last_qr_dance = now
                 dance(plate, screen, "QR code")
         elif ctrl:
-            decision = ctrl.update(now, bin_name, label, conf)
+            seen = label is not None and conf >= args.trigger_conf
+            decision = ctrl.update(now, bin_name if seen else "none",
+                                   label if seen else None, conf)
             if decision:
                 trigger = True
                 bin_name, label, conf = decision
@@ -558,10 +581,17 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
         if args.cloud_client and bin_name != "none":
             bin_name, detail, lcd_line, answer = ask_cloud(args, frame, result, idx, bin_name,
                                                            detail, screen)
-        if args.photo_log and bin_name != "none":
+        if args.photo_log and (bin_name != "none" or answer):
             log_sort(args, frame, result, idx, name_to_id, local, answer, bin_name)
-        print(f"SORT -> {bin_name.upper()} ({detail})")
-        if screen and args.cloud_client and bin_name != "none":
+        if bin_name == "none" and answer:
+            print(detail)
+            if screen:
+                screen.show("Nothing there?", "not sorting")
+        else:
+            print(f"SORT -> {bin_name.upper()} ({detail})")
+        if bin_name == "none" and answer:
+            pass
+        elif screen and args.cloud_client:
             screen.show(f"> {bin_name.upper()}", lcd_line)
         elif screen:
             unsure = bool(label) and bin_name == "landfill" and to_bin(label) != "landfill"
