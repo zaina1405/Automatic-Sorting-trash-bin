@@ -20,7 +20,7 @@ Mixed-up bins are a big reason recycling fails: one wrong item can contaminate a
 | Raspberry Pi 5 (8 GB used here; 4 GB should work) | 64-bit Raspberry Pi OS with desktop |
 | USB webcam | any UVC webcam |
 | 3 × Studica 75002 servos + PCA9685 driver + 5–6 V supply (≥ 6 A) | tilting sorting plate |
-| 16x2 I2C LCD (PCF8574 backpack), optional | shows the chosen bin |
+| 16x2 HD44780 LCD, optional | shows the chosen bin |
 
 ## Quick start (vision demo)
 
@@ -53,7 +53,7 @@ python vision/sort_demo.py --model best.pt
 
 Runs a YOLO detector you trained yourself. Press SPACE to sort the current item, then answer in the terminal whether the bin was right; if not, pick the real class. Each answer saves the photo with a YOLO-format label to `collected/`, ready to add to the next training run, and logs the decision to `collected/decisions.csv` so you can measure real-world accuracy. Use `--no-feedback` to just sort, and `--auto` to run hands-free. Auto mode needs no extra sensor: it photographs the empty plate at startup, then uses background subtraction to notice when any item lands and stops moving, even one the model can't name (that goes to landfill). Press `r` to retake the empty-plate photo if the lighting changes.
 
-Add `--servo` to tilt the plate into the chosen bin. Without it, the plate's moves are only printed. Add `--lcd` to show the result on the screen (`--lcd 0x3f` if your backpack uses that address), and `--headless` to run without a camera window.
+Add `--servo` to tilt the plate into the chosen bin. Without it, the plate's moves are only printed. Add `--lcd` to show the result on the screen (`--lcd 0x27` for an I2C backpack instead), and `--headless` to run without a camera window.
 
 The camera opens at 1280x720 by default, which uses the full width of most webcams' sensors (640x480 crops the middle and looks zoomed in). Use `--width`/`--height` to change it.
 
@@ -111,12 +111,25 @@ python hardware/plate.py               # tilt into each bin
 
 ### Status screen (LCD)
 
-The LCD shares the I2C bus with the PCA9685, so it plugs into the PCA9685's second header (GND, VCC, SDA, SCL) instead of the Pi. Running it from the 3.3 V VCC line keeps the Pi's I2C pins safe; turn the contrast screw on the backpack until the text shows. If you power it from 5 V instead, remove the backpack's I2C pull-up resistors or use a level shifter, since the Pi's pins are 3.3 V only.
+A 16x2 HD44780 character LCD shows a smiley while idle and the chosen bin after each sort. The plain 16-pin version is wired straight to the Pi in 4-bit mode:
+
+| LCD pin | Connect to |
+| --- | --- |
+| 1 VSS, 5 RW | GND |
+| 2 VDD | 5 V (Pi pin 2) |
+| 3 V0 (contrast) | GND, or the middle of a 10k pot |
+| 4 RS | GPIO22 (pin 15) |
+| 6 E | GPIO17 (pin 11) |
+| 11 D4 / 12 D5 / 13 D6 / 14 D7 | GPIO25 / 24 / 23 / 18 (pins 22 / 18 / 16 / 12) |
+| 15 A / 16 K (backlight) | 5 V / GND, if your module has a backlight resistor |
+
+RW must go to GND so the LCD never drives 5 V back into the Pi's 3.3 V pins. Change `GPIO_PINS` in `hardware/lcd.py` if you wire it differently.
 
 ```bash
-i2cdetect -y 1                # expect 40 (PCA9685) and 27 or 3f (LCD)
-python hardware/lcd.py --addr 0x27
+python hardware/lcd.py                 # shows a test message, the smiley, then a result
 ```
+
+An LCD with a PCF8574 I2C backpack also works: plug it into the PCA9685's second header and use `--lcd 0x27` (or `0x3f`; check with `i2cdetect -y 1`).
 
 ### Start on boot
 

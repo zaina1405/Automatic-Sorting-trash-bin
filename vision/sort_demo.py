@@ -235,8 +235,9 @@ def main() -> None:
                     help="auto mode: fraction of the image that must change to count as an item")
     ap.add_argument("--stable-frames", type=int, default=3,
                     help="auto mode: still frames in a row before sorting")
-    ap.add_argument("--lcd", nargs="?", const="0x27", metavar="ADDR",
-                    help="show results on an I2C LCD (default address 0x27)")
+    ap.add_argument("--lcd", nargs="?", const="gpio", metavar="KIND",
+                    help='show results on the LCD: "gpio" (default, wired to the Pi) '
+                         'or an I2C backpack address like 0x27')
     ap.add_argument("--view-width", type=int, default=800,
                     help="width of the camera window in pixels")
     ap.add_argument("--headless", action="store_true",
@@ -248,7 +249,7 @@ def main() -> None:
     from plate import Plate
     plate = Plate(dry_run=not args.servo)
     from lcd import Screen
-    screen = Screen(int(args.lcd, 16), dry_run=False) if args.lcd else None
+    screen = Screen(args.lcd) if args.lcd else None
     if screen:
         screen.show("Starting...")
 
