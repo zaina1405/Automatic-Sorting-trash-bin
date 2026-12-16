@@ -4,6 +4,7 @@ huggingface_hub
 git+https://github.com/ultralytics/CLIP.git
 # servo driver (Raspberry Pi only)
 adafruit-circuitpython-servokit; platform_machine == "aarch64"
-# status LCD (Raspberry Pi only)
+# status LCD: the GPIO-wired one uses gpiozero (preinstalled on Raspberry Pi OS),
+# these are for an I2C backpack
 RPLCD; platform_machine == "aarch64"
 smbus2; platform_machine == "aarch64"
