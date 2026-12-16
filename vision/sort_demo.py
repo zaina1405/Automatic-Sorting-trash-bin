@@ -39,6 +39,11 @@ item's material too: when it is sure and agrees with its own bin choice, the
 photo is saved to images/ + labels/ with the local model's box and the cloud's
 class, ready for training/retrain.py. Everything else goes to unlabeled/.
 Each sort is logged in sorts.csv.
+
+Easter eggs in auto mode (vision/idle_fun.py, turn off with --no-fun): while
+idle the LCD alternates the smiley with recycling facts and a sort counter,
+the plate dances once after --idle-dance seconds (270) of nothing, and it
+dances whenever the camera sees a QR code that says "trashbin:dance".
 """
 import argparse
 import csv
@@ -293,6 +298,13 @@ class PlateWatcher:
         self.state, self.still = "clearing", 0
 
 
+def dance(plate, screen, why: str) -> None:
+    print(f"dance! ({why})")
+    if screen:
+        screen.show("\x00\x01 Dance time!", "\x02\x03")
+    plate.dance()
+
+
 def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
     """Let the cloud model pick the bin for the item the local model found.
 
@@ -393,6 +405,10 @@ def main() -> None:
                     help="cloud answers less sure than this go to landfill")
     ap.add_argument("--no-photo-log", action="store_true",
                     help="(auto mode) don't save a photo of every sorted item")
+    ap.add_argument("--no-fun", action="store_true",
+                    help="(auto mode) no idle facts, dances or QR easter egg")
+    ap.add_argument("--idle-dance", type=float, default=270,
+                    help="(auto mode) dance after this many idle seconds (0 = never)")
     ap.add_argument("--headless", action="store_true",
                     help="no camera window, for running without a monitor; stop with Ctrl+C")
     args = ap.parse_args()
@@ -421,6 +437,10 @@ def main() -> None:
     name_to_id = {v: k for k, v in names.items()}
     collector = None if args.no_feedback else Collector(Path(args.log_dir))
     args.class_names = list(names.values())
+    args.fun = None
+    if args.auto and args.trigger == "detect" and not args.no_fun:
+        from idle_fun import IdleFun
+        args.fun = IdleFun(dance_after=args.idle_dance)
     args.photo_log = None
     if args.auto and not args.no_photo_log:
         args.photo_log = Collector(Path(args.log_dir))
@@ -478,11 +498,19 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
 
         now = time.time()
         trigger = False
-        if ctrl:
+        fun = args.fun
+        if fun and ctrl.state in ("idle", "checking") and fun.saw_dance_code(frame):
+            ctrl.sorted_item(now)   # don't try to sort the QR card itself
+            if now - getattr(fun, "last_qr_dance", 0) > 20:
+                fun.last_qr_dance = now
+                dance(plate, screen, "QR code")
+        elif ctrl:
             decision = ctrl.update(now, bin_name, label, conf)
             if decision:
                 trigger = True
                 bin_name, label, conf = decision
+            elif fun and fun.update_idle(now, ctrl.state == "idle" and label is None):
+                dance(plate, screen, "idle too long")
         elif watcher:
             trigger = watcher.update(frame)
             if trigger and label is None:
@@ -507,7 +535,10 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
             cv2.imshow("Automatic Sorting Trash Bin", view)
             key = cv2.waitKey(1) & 0xFF
         if screen and not trigger:
-            if (ctrl and ctrl.state == "idle") or (watcher and watcher.state == "ready"):
+            page = args.fun.lcd_page(now) if args.fun and ctrl and ctrl.state == "idle" else None
+            if page:
+                screen.show(*page)
+            elif (ctrl and ctrl.state == "idle") or (watcher and watcher.state == "ready"):
                 screen.idle()
             elif ctrl and ctrl.state == "checking":
                 screen.show("Checking...", f"{label} {conf:.0%}" if label else "")
@@ -537,6 +568,8 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
             screen.sorting(bin_name, label, conf, unsure)
         if bin_name != "none":
             plate.dump(bin_name)
+            if args.fun:
+                args.fun.count(bin_name)
         if ctrl:
             ctrl.sorted_item(time.time())   # cooldown starts once the plate is level again
         if collector is None:

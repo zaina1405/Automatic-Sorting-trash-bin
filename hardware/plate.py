@@ -40,6 +40,8 @@ SETTLE_S = 0.5       # time to return level before the next item
 SHAKE_TIMES = 2      # quick wiggles at the end of a dump to free stuck items (0 = off)
 SHAKE_DEG = 6        # size of each wiggle, in servo degrees
 SHAKE_S = 0.12       # time per wiggle half
+DANCE_DEG = 15       # how far the plate wobbles in the idle/QR dance
+DANCE_STEP_S = 0.3   # time per dance move
 
 PULSE_MIN_US, PULSE_MAX_US, TRAVEL_DEG = 500, 2500, 300
 
@@ -94,6 +96,26 @@ class Plate:
         self.home()
         time.sleep(SETTLE_S)
 
+    def lift(self, height: float) -> None:
+        """Raise (+) or lower (-) the whole plate level by moving all three corners."""
+        for name, s in SERVOS.items():
+            self._set(name, s["home"] + s["up"] * height)
+
+    def dance(self, rounds: int = 2) -> None:
+        """Easter egg: wobble the plate around in a circle, bob twice, go home.
+        Small angles only, so it's safe with nothing on the plate."""
+        for _ in range(rounds):
+            for b in ("recycling", "organics", "landfill"):
+                self.tilt_toward(b, DANCE_DEG)
+                time.sleep(DANCE_STEP_S)
+        for _ in range(2):
+            self.lift(DANCE_DEG)
+            time.sleep(DANCE_STEP_S)
+            self.lift(-DANCE_DEG)
+            time.sleep(DANCE_STEP_S)
+        self.home()
+        time.sleep(SETTLE_S)
+
 
 if __name__ == "__main__":
     import argparse
@@ -101,8 +123,12 @@ if __name__ == "__main__":
     ap.add_argument("--dry-run", action="store_true", help="print angles only")
     ap.add_argument("--tilt", type=float, default=TILT_DEG,
                     help=f"servo degrees from level when dumping (max {MAX_TILT_DEG})")
+    ap.add_argument("--dance", action="store_true", help="just do the dance")
     args = ap.parse_args()
     plate = Plate(dry_run=args.dry_run, tilt=args.tilt)
+    if args.dance:
+        plate.dance()
+        raise SystemExit
     for b in BINS:
         input(f"Enter to dump into {b}...")
         plate.dump(b)

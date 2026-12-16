@@ -169,6 +169,20 @@ python hardware/lcd.py                 # shows a test message, the smiley, then 
 
 An LCD with a PCF8574 I2C backpack also works: plug it into the PCA9685's second header and use `--lcd 0x27` (or `0x3f`; check with `i2cdetect -y 1`).
 
+### Easter eggs
+
+In auto mode, while nothing is on the plate:
+
+- The LCD alternates the smiley with recycling facts (each one sourced in
+  `vision/idle_fun.py`) and a count of what it has sorted so far.
+- After 4.5 minutes idle the plate does a little dance once (`--idle-dance
+  SECONDS`, 0 = never).
+- Hold up a QR code that says `trashbin:dance` and it dances on demand. Hold
+  it above the plate rather than leaving it on top; the bin won't try to sort it.
+
+`python hardware/plate.py --dance` tests the dance on its own, and `--no-fun`
+turns all of this off.
+
 ### Start on boot
 
 ```bash
