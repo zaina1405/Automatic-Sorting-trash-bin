@@ -22,9 +22,9 @@ import time
 # plate: +1 if a bigger angle raises that corner, -1 if it lowers it
 # (mirrored servos usually need -1). Set these with calibrate_servos.py.
 SERVOS = {
-    "A": {"channel": 0, "home": 150, "up": +1},
-    "B": {"channel": 1, "home": 150, "up": +1},
-    "C": {"channel": 2, "home": 150, "up": +1},
+    "A": {"channel": 0, "home": 150, "up": -1},
+    "B": {"channel": 1, "home": 150, "up": -1},
+    "C": {"channel": 2, "home": 150, "up": -1},
 }
 # Which pair of servos each bin sits between.
 BINS = {
