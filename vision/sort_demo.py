@@ -364,7 +364,7 @@ def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
         if args.offline == "local":
             return local_bin, detail + " | cloud failed, local answer", "offline guess", None
         return "landfill", detail + " | cloud failed -> landfill", "no internet", None
-    if answer["item_prob"] < 0.5:
+    if answer["item_prob"] < 0.3:
         return "none", f"cloud: plate looks empty ({answer['item_prob']:.0%} item), not sorting", "", answer
     cloud_bin, cloud_conf = answer["bin"], answer["bin_conf"]
     from cloud_classifier import OBJECTS
@@ -398,7 +398,7 @@ def log_sort(args, frame, result, idx, name_to_id, local, answer, final_bin) -> 
     material = answer["material"] if answer else None
     stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     if final_bin == "none":
-        if answer["item_prob"] <= 0.2:
+        if answer["item_prob"] <= 0.05:
             # a false alarm on an empty plate: save it as a background image
             # (empty label file), which teaches the model there's nothing there
             cv2.imwrite(str(args.photo_log.images / f"{stem}.jpg"), frame)
