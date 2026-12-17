@@ -323,11 +323,13 @@ def dance(plate, screen, why: str) -> None:
 
 
 def item_box(args, frame, result, idx):
-    """The model's box if it drew one, else the area that changed (motion mode)."""
-    if idx is not None:
-        return result.boxes.xywhn[idx]
+    """Where the item is: the area that changed since the plate was empty if we
+    track that (it doesn't depend on the model being right), else the model's box."""
     watcher = getattr(args, "watcher", None)
-    return watcher.item_box(frame) if watcher else None
+    box = watcher.item_box(frame) if watcher else None
+    if box is None and idx is not None:
+        box = result.boxes.xywhn[idx]
+    return box
 
 
 def dad_says(label, son_bin, dad_bin) -> None:
@@ -351,10 +353,13 @@ def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
         screen.show("Thinking...", "asking cloud")
     box = item_box(args, frame, result, idx)
     t0 = time.time()
-    crop = args.cloud_client.crop(frame, box)
-    answer = args.cloud_client.classify(crop, args.class_names)
+    crop = args.cloud_client.crop(frame, box, pad=0.6)
+    # what the cloud saw, to check when it gets something wrong
+    Path(args.log_dir).mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(Path(args.log_dir) / "last_cloud.jpg"), crop)
+    answer = args.cloud_client.classify(crop, args.class_names, whole=frame)
     if answer is None:
-        answer = args.cloud_client.classify(crop, args.class_names)   # one retry
+        answer = args.cloud_client.classify(crop, args.class_names, whole=frame)   # one retry
     if answer is None:
         if args.offline == "local":
             return local_bin, detail + " | cloud failed, local answer", "offline guess", None
@@ -362,12 +367,22 @@ def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
     if answer["item_prob"] < 0.5:
         return "none", f"cloud: plate looks empty ({answer['item_prob']:.0%} item), not sorting", "", answer
     cloud_bin, cloud_conf = answer["bin"], answer["bin_conf"]
+    from cloud_classifier import OBJECTS
+    obj, obj_conf = answer.get("object"), answer.get("object_conf", 0.0)
+    if obj:
+        print(f"cloud thinks it's: {obj} ({obj_conf:.0%})")
+    if obj and OBJECTS.get(obj) and obj_conf >= args.cloud_threshold:
+        # the cloud knows what it is: the bin comes from our table
+        cloud_bin, cloud_conf = OBJECTS[obj], obj_conf
+        answer["bin"], answer["bin_conf"] = cloud_bin, cloud_conf
     took = time.time() - t0
     lcd_line = f"cloud {cloud_conf:.0%}"
     if cloud_conf < args.cloud_threshold:
         print(f"cloud unsure: {cloud_bin} {cloud_conf:.0%} -> landfill")
         cloud_bin, lcd_line = "landfill", "unsure"
     agree = "agrees" if cloud_bin == local_bin else f"overrode {local_bin}"
+    if obj:
+        agree += f", {obj}"
     if answer["material"]:
         agree += f", {answer['material']} {answer['material_conf']:.0%}"
     return cloud_bin, f"cloud {cloud_conf:.0%} ({agree}, {took:.1f}s)", lcd_line, answer
@@ -473,7 +488,9 @@ def main() -> None:
                     help="with --cloud, let the local model sort item types it has "
                          "matched the cloud on (30+ sorts, 95%%+) without asking; "
                          "see vision/report_card.py")
-    ap.add_argument("--cloud-threshold", type=float, default=0.6,
+    ap.add_argument("--cloud-timeout", type=float, default=12,
+                    help="seconds to wait for each cloud answer")
+    ap.add_argument("--cloud-threshold", type=float, default=0.5,
                     help="cloud answers less sure than this go to landfill")
     ap.add_argument("--no-photo-log", action="store_true",
                     help="(auto mode) don't save a photo of every sorted item")
@@ -497,7 +514,7 @@ def main() -> None:
     cloud = None
     if args.cloud:
         from cloud_classifier import CloudClassifier
-        cloud = CloudClassifier()
+        cloud = CloudClassifier(timeout=args.cloud_timeout)
     args.cloud_client = cloud
     if cloud:
         from report_card import Trust

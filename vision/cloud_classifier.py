@@ -2,7 +2,7 @@
 
 The local YOLO model still finds the item and decides *when* to sort. Once it
 has, this sends one cropped photo of the item and asks which bin it belongs
-in, using the local rules below. One call per item, so it costs fractions of
+in, using the rules below. One call per item, so it costs fractions of
 a cent and the network delay only happens once.
 
 If there's no API key, no internet, or the call is slow or fails, the caller
@@ -41,30 +41,75 @@ MATERIAL_HINTS = {
     "landfill": "wrappers, chip bags, cutlery, straws, pens, styrofoam, mixed or dirty items",
 }
 
-# Toronto's rules (toronto.ca "What goes in my Blue Bin / Green Bin").
-# Edit these for your city.
+# The cloud first names the object from this list; the bin then comes from
+# this table, not from the model, so the rules are the same every time.
+# Edit to match your area or add things you often throw out.
+OBJECTS = {
+    "aluminum or steel can": "recycling",
+    "plastic bottle": "recycling",
+    "glass bottle or jar": "recycling",
+    "sheet of paper": "recycling",
+    "crumpled paper": "recycling",
+    "sticky note": "recycling",
+    "envelope or mail": "recycling",
+    "newspaper or magazine": "recycling",
+    "paper bag": "recycling",
+    "cardboard box or piece": "recycling",
+    "paper coffee cup": "recycling",
+    "drink carton or juice box": "recycling",
+    "plastic food tub or clamshell": "recycling",
+    "plastic shopping bag": "recycling",
+    "aluminum foil": "recycling",
+    "fruit or vegetable scraps": "organics",
+    "food leftovers": "organics",
+    "used tissue or napkin": "organics",
+    "paper towel": "organics",
+    "coffee grounds or tea bag": "organics",
+    "chip bag or candy wrapper": "landfill",
+    "plastic cutlery": "landfill",
+    "straw": "landfill",
+    "pen, pencil or marker": "landfill",
+    "styrofoam": "landfill",
+    "receipt": "landfill",
+    "plastic wrap or film": "landfill",
+    "rubber band, tape or sticker": "landfill",
+    "phone or electronics": "landfill",
+    "battery": "landfill",
+    "clothing or fabric": "landfill",
+    "something else": None,          # fall back to the bin question
+}
+OBJECT_INSTRUCTIONS = "What is the item on the plate? Pick the closest match."
+
+# Used when the object is "something else" or the cloud isn't sure what it is.
 CHOICES = [
     {"value": "recycling",
-     "description": "Blue Bin: clean plastic bottles, jugs and tubs, plastic shopping "
-                    "bags, metal cans and foil, glass bottles and jars, paper, "
-                    "cardboard, paper coffee cups, cartons."},
+     "description": "Blue Bin: paper of any kind (sheets, crumpled or torn paper, "
+                    "sticky notes, envelopes, paper bags, newspaper), cardboard and "
+                    "boxes, metal and aluminum cans, foil, plastic bottles, jugs, tubs "
+                    "and clamshells, plastic shopping bags, glass bottles and jars, "
+                    "paper coffee cups, cartons. Light wear or wrinkles are fine."},
     {"value": "organics",
      "description": "Green Bin: food scraps, used tissues, paper towels and napkins, "
                     "soiled paper food packaging."},
     {"value": "landfill",
      "description": "Garbage: chip bags and candy wrappers, plastic cutlery and straws, "
-                    "pens, styrofoam, anything dirty, mixed-material or unclear."},
+                    "pens, styrofoam, receipts (thermal paper), electronics, and "
+                    "containers caked with food or grease."},
 ]
 # catches the local model "seeing" an item on an empty plate
 ITEM_CHECK = ("Is there an actual object in this photo that someone has put down to "
               "throw away? Answer false for an empty plate, a shadow, a reflection, "
               "a pattern, or only the background.")
-INSTRUCTIONS = ("A single item has been placed on a sorting plate. Which Toronto bin "
-                "does it belong in? If you can't tell what it is, choose landfill.")
+INSTRUCTIONS = ("Someone has put one item on a sorting plate. The first image is a "
+                "close-up of it, the second shows the whole plate. Which bin does it "
+                "belong in? Decide by what the item is made of: obviously recyclable "
+                "things go in recycling, food and soiled paper in organics, and "
+                "landfill is only for things that are clearly garbage or that you "
+                "really can't identify.")
 
 
 class CloudClassifier:
-    def __init__(self, timeout: float = 4.0):
+    def __init__(self, timeout: float = 12.0):
         from openai import OpenAI
         key = os.environ.get("OPENAI_API_KEY") or read_key_file()
         if not key:
@@ -84,23 +129,22 @@ class CloudClassifier:
         y0, y1 = int(max(0, (y - bh / 2) * h)), int(min(h, (y + bh / 2) * h))
         return frame[y0:y1, x0:x1] if x1 > x0 and y1 > y0 else frame
 
-    def classify(self, image, classes=()):
+    def classify(self, image, classes=(), whole=None):
         """Ask for the bin and, if classes are given, the material.
 
-        Returns {"bin", "bin_conf", "material", "material_conf", "item_prob"}
+        Returns {"bin", "bin_conf", "object", "object_conf", "material",
+        "material_conf", "item_prob"}
         (material is None when not asked or refused; item_prob is the chance
         that there is really an item on the plate), or None if the call failed."""
-        ok, jpg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 85])
-        if not ok:
-            return None
-        url = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode("ascii")
+        parts = [{"type": "input_text", "text": "Close-up of the item on the plate:"},
+                 {"type": "input_image", "image_url": data_url(image), "detail": "high"}]
+        if whole is not None:
+            parts += [{"type": "input_text", "text": "The whole plate:"},
+                      {"type": "input_image", "image_url": data_url(whole), "detail": "low"}]
         try:
             decision = self.client.decisions.create(
                 model=MODEL,
-                input=[{"role": "user", "content": [
-                    {"type": "input_text", "text": "Photo of the item on the plate."},
-                    {"type": "input_image", "image_url": url, "detail": "low"},
-                ]}],
+                input=[{"role": "user", "content": parts}],
                 questions=questions(classes),
             )
             answers = {a.name: a for a in decision.answers}
@@ -109,7 +153,11 @@ class CloudClassifier:
                 print("cloud classifier refused to answer")
                 return None
             out = {"bin": str(answer.choice), "bin_conf": float(answer.confidence),
-                   "material": None, "material_conf": 0.0, "item_prob": 1.0}
+                   "material": None, "material_conf": 0.0, "item_prob": 1.0,
+                   "object": None, "object_conf": 0.0}
+            obj = answers.get("object")
+            if obj is not None and obj.type == "choice":
+                out["object"], out["object_conf"] = str(obj.choice), float(obj.confidence)
             material = answers.get("material")
             if material is not None and material.type == "choice":
                 out["material"] = str(material.choice)
@@ -123,8 +171,19 @@ class CloudClassifier:
             return None
 
 
+def data_url(image, max_side: int = 768) -> str:
+    h, w = image.shape[:2]
+    if max(h, w) > max_side:
+        k = max_side / max(h, w)
+        image = cv2.resize(image, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
+    ok, jpg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode("ascii")
+
+
 def questions(classes) -> list:
     qs = [{"type": "choice", "name": "bin", "instructions": INSTRUCTIONS, "choices": CHOICES},
+          {"type": "choice", "name": "object", "instructions": OBJECT_INSTRUCTIONS,
+           "choices": [{"value": name} for name in OBJECTS]},
           {"type": "predicate", "name": "item", "instructions": ITEM_CHECK}]
     if len(classes) >= 2:
         choices = []

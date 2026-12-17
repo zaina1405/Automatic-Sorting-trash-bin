@@ -113,13 +113,16 @@ python hardware/plate.py               # tilt into each bin
 
 The local model is good at *finding* an item but can be confidently wrong
 about *what* it is when it has never seen something like it. With `--cloud`,
-YOLO still spots the item and runs the 3-second check, then one cropped photo
-is sent to OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions)
-as a three-way choice (recycling / organics / landfill, with Toronto's rules
-in `vision/cloud_classifier.py`). Its answer picks the bin. Answers below
-`--cloud-threshold` (default 0.6) go to landfill. The local model never makes
-the final call: if the cloud can't be reached (one retry, 4 s each) the item
+YOLO still spots the item, then a close-up and a photo of the whole plate are
+sent to OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions).
+The cloud names the object from a list of everyday items ("crumpled paper",
+"aluminum or steel can", ...) and the bin comes from the `OBJECTS` table in
+`vision/cloud_classifier.py`, so edit that table for your area. If it can't
+name the object, it picks the bin directly. Answers below `--cloud-threshold`
+(default 0.5) go to landfill. The local model never makes the final call: if
+the cloud can't be reached (one retry, `--cloud-timeout` 12 s each) the item
 goes to landfill, or to the local model's guess with `--offline local`.
+`collected/last_cloud.jpg` is the close-up the cloud last saw.
 
 With `--cloud` the trigger defaults to `hybrid`: a sort starts when the model
 has seen an item for 3 seconds *or* when something lands on the plate and
