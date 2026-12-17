@@ -47,6 +47,7 @@ dances whenever the camera sees a QR code that says "trashbin:dance".
 """
 import argparse
 import csv
+import random
 from collections import Counter
 import sys
 import time
@@ -332,14 +333,37 @@ def item_box(args, frame, result, idx):
     return box
 
 
+DAD_UNSURE = [
+    "son: dad... I don't know what this is. dad: {d}. It's okay not to know, son. That's why I'm here.",
+    "son: I froze up, dad. dad: {d}. Hey. Look at me. We all freeze sometimes.",
+    "son: I'm sorry, I can't tell. dad: {d}. Never apologize for asking, kiddo.",
+    "son: ...help? dad: {d}. I'll always help you. Always.",
+]
+DAD_PROUD = [
+    "son: {s} ({l}). dad: {d}. That's my boy. *wipes a single tear*",
+    "son: {s} ({l})? dad: {d}. You did it all by yourself. I'm so proud of you.",
+    "son: {s} ({l}). dad: {d}. Your mother would've loved to see this.",
+    "son: {s} ({l}). dad: {d}. ...You're growing up too fast, son.",
+    "son: {s} ({l}). dad: {d}. I remember when you couldn't tell a cup from a banana.",
+]
+DAD_WRONG = [
+    "son: {s} ({l}). dad: no son, {d}. See son, that's how you do it.",
+    "son: {s} ({l}). dad: {d}, son. It's alright. I made that mistake too, once.",
+    "son: {s} ({l}). dad: no... {d}. I'm not mad. I'm just disappointed.",
+    "son: {s} ({l}). dad: {d}. Hey, chin up. Failure is just learning in disguise.",
+    "son: {s} ({l}). dad: {d}. Go to your room. ...No wait, come back, I'm sorry.",
+]
+
+
 def dad_says(label, son_bin, dad_bin) -> None:
+    s, d = (son_bin or "").upper(), dad_bin.upper()
     if not label:
-        print(f"son: no idea. dad: {dad_bin.upper()}. Watch and learn, son.")
+        lines = DAD_UNSURE
     elif son_bin == dad_bin:
-        print(f"son: {son_bin.upper()} ({label}). dad: {dad_bin.upper()}. That's my boy.")
+        lines = DAD_PROUD
     else:
-        print(f"son: {son_bin.upper()} ({label}). dad: no son, {dad_bin.upper()}. "
-              "See son, that's how you do it.")
+        lines = DAD_WRONG
+    print(random.choice(lines).format(s=s, d=d, l=label))
 
 
 def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
@@ -665,7 +689,11 @@ def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, sc
         if args.cloud_client and bin_name != "none":
             if args.independent and label and args.trust.trusted(label, conf, args.threshold):
                 # the student has earned it for this kind of item: no cloud call
-                print(f"son: {bin_name.upper()} ({label}), handled it on his own")
+                print(random.choice([
+                    "son: {b} ({l}), handled it on my own. dad: *silently nods, eyes glistening*",
+                    "son: {b} ({l}), I didn't even need you, dad. dad: ...that's all I ever wanted.",
+                    "son: {b} ({l}), all by myself. dad: the student has become the master.",
+                ]).format(b=bin_name.upper(), l=label))
                 detail += " | sorted alone, no cloud"
                 lcd_line = f"{label} {conf:.0%}"
             else:
