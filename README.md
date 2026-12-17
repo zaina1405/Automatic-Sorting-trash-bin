@@ -117,8 +117,16 @@ YOLO still spots the item and runs the 3-second check, then one cropped photo
 is sent to OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions)
 as a three-way choice (recycling / organics / landfill, with Toronto's rules
 in `vision/cloud_classifier.py`). Its answer picks the bin. Answers below
-`--cloud-threshold` (default 0.6) go to landfill, and if there's no internet
-or the call takes over 4 s, the bin uses the local model's answer instead.
+`--cloud-threshold` (default 0.6) go to landfill. The local model never makes
+the final call: if the cloud can't be reached (one retry, 4 s each) the item
+goes to landfill, or to the local model's guess with `--offline local`.
+
+With `--cloud` the trigger defaults to `hybrid`: a sort starts when the model
+has seen an item for 3 seconds *or* when something lands on the plate and
+stops moving, so items the local model can't see still reach the cloud. The
+same call checks that there really is an item, so a false alarm doesn't tilt
+the plate. Keep the plate empty for the first couple of seconds after
+starting; press `r` to retake the empty-plate photo.
 
 Put the API key in a file outside the repo. The sorter reads it from there,
 so it also works for the start-on-boot service:
@@ -142,6 +150,13 @@ listed in `collected/sorts.csv`. Look through the labeled photos before
 retraining: a wrong label teaches the model the wrong thing. Over a few
 retrains the local model should agree with the cloud more often (check the
 "agrees / overrode" column), and once it mostly agrees you can drop `--cloud`.
+
+`python vision/report_card.py`
+shows, per item type, how often the local model matched the cloud. With
+`--independent`, item types it has matched on at least 30 sorts at 95% or
+more are sorted without a cloud call (it still checks 1 in 10 of them), so
+the cloud bill shrinks as the local model improves. Its own unchecked answers
+are never saved as labels, so it can't teach itself its own mistakes.
 
 It costs roughly a thousand input tokens per item, a small fraction of a
 cent. Photos of each item are sent to OpenAI, so don't use it where that
