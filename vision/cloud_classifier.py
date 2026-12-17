@@ -97,9 +97,9 @@ CHOICES = [
                     "containers caked with food or grease."},
 ]
 # catches the local model "seeing" an item on an empty plate
-ITEM_CHECK = ("Is there an actual object in this photo that someone has put down to "
-              "throw away? Answer false for an empty plate, a shadow, a reflection, "
-              "a pattern, or only the background.")
+ITEM_CHECK = ("Is there any physical object resting on the plate (food, fruit, packaging, "
+              "a cup, paper, anything at all), whether or not it looks like trash? "
+              "Answer false only for an empty plate, a shadow, a reflection, or background.")
 INSTRUCTIONS = ("Someone has put one item on a sorting plate. The first image is a "
                 "close-up of it, the second shows the whole plate. Which bin does it "
                 "belong in? Decide by what the item is made of: obviously recyclable "
