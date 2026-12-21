@@ -3,13 +3,12 @@
     python hardware/calibrate.py             # both axes, then check directions
     python hardware/calibrate.py tilt        # redo one axis
     python hardware/calibrate.py check       # only re-check the directions
-    python hardware/calibrate.py baseline    # INA219 reading for an empty tray
 
 Keep the tray EMPTY. Level it by hand and point it at HOME before switching on
 the servo power, because a servo jumps to its first position at full speed.
 
-For each axis you jog the servo to two positions and press Enter at each:
-HOME, then a known angle (+90 yaw, +55 tilt; the tilt hard stop is at 70, so
+For each axis you say which PCA9685 channel it is on, then jog the servo
+to two positions and press Enter at each: HOME, then a known angle (+90 yaw, +55 tilt; the tilt hard stop is at 70, so
 never jog it to 90). The difference gives the us per degree, and which way the
 pulse went gives the invert flag. Use a phone's level app for the tilt.
 """
@@ -18,7 +17,7 @@ import sys
 import time
 
 import bin_config as cfg
-from gimbal import PCA9685, Gimbal, channels, check_calibration
+from gimbal import PCA9685, Gimbal, check_calibration
 
 FINE, COARSE = 1, 4     # PCA9685 steps per key press: about 0.7 and 3 degrees
 KEYS = {"d": COARSE, "a": -COARSE, "c": FINE, "z": -FINE}
@@ -57,8 +56,16 @@ def jog(driver, channel: int, us: float, lo: float, hi: float) -> float:
         us += KEYS.get(key, 0) * driver.us_per_count
 
 
-def calibrate(driver, axis: str, channel: int) -> dict:
-    print(f"\n{axis.upper()} (channel {channel})")
+def ask_channel(axis: str) -> int:
+    while True:
+        answer = input(f"  Which PCA9685 channel is the {axis} servo plugged into (0-15)? ").strip()
+        if answer.isdigit() and int(answer) < 16:
+            return int(answer)
+
+
+def calibrate(driver, axis: str) -> dict:
+    print(f"\n{axis.upper()}")
+    channel = ask_channel(axis)
     start = driver.read(channel)
     if start is None:
         input("  The servo will jump to its middle (1500 us). Hands clear, then Enter...")
@@ -79,7 +86,8 @@ def calibrate(driver, axis: str, channel: int) -> dict:
         driver.write(channel, us)
         time.sleep(0.02)
     driver.write(channel, home)
-    return {"home_us": round(home, 2), "us_per_deg": round(abs(there - home) / angle, 4),
+    return {"channel": channel, "home_us": round(home, 2),
+            "us_per_deg": round(abs(there - home) / angle, 4),
             "invert": there < home}
 
 
@@ -113,24 +121,16 @@ def check_directions() -> None:
 
 def main() -> None:
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
-    if what not in ("all", "yaw", "tilt", "check", "baseline"):
+    if what not in ("all", "yaw", "tilt", "check"):
         raise SystemExit(__doc__)
-    if what == "baseline":
-        from weight import WeightCheck
-        gimbal = Gimbal()
-        input("Tray EMPTY and at HOME? Enter to weigh nothing...")
-        gimbal.cal["baseline_ma"] = round(WeightCheck(gimbal).read_ma(), 1)
-        print(f"empty tray: {gimbal.cal['baseline_ma']} mA")
-        save(gimbal.cal)
-        return
     if what != "check":
-        ch, driver = channels(), PCA9685()
+        driver = PCA9685()
         try:
             cal = json.loads(cfg.CALIBRATION_FILE.read_text())
         except (OSError, ValueError):
             cal = {}
         for axis in (("tilt", "yaw") if what == "all" else (what,)):
-            cal[axis] = calibrate(driver, axis, ch[axis])
+            cal[axis] = calibrate(driver, axis)
         if not {"yaw", "tilt"} <= cal.keys():
             save(cal)
             raise SystemExit("now calibrate the other axis")

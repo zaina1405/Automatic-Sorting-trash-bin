@@ -12,8 +12,8 @@ import bin_config as cfg
 import gimbal as g
 
 YAW, TILT = 4, 7
-CAL = {"yaw": {"home_us": 1480.0, "us_per_deg": 6.6, "invert": False},
-       "tilt": {"home_us": 1530.0, "us_per_deg": 6.7, "invert": True}}
+CAL = {"yaw": {"channel": YAW, "home_us": 1480.0, "us_per_deg": 6.6, "invert": False},
+       "tilt": {"channel": TILT, "home_us": 1530.0, "us_per_deg": 6.7, "invert": True}}
 
 
 class FakeChip:
@@ -36,8 +36,6 @@ class FakeChip:
 @pytest.fixture
 def rig(monkeypatch):
     clock = [0.0]
-    monkeypatch.setattr(cfg, "YAW_CHANNEL", YAW)
-    monkeypatch.setattr(cfg, "TILT_CHANNEL", TILT)
     monkeypatch.setattr(g, "load_calibration", lambda: CAL)
     monkeypatch.setattr(g.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
 
@@ -60,15 +58,14 @@ def replay(log, yaw=0.0, tilt=0.0):
 
 @pytest.mark.parametrize("name,yaw,tilt", [
     ("organics", 30, 55), ("recycling", -30, -55), ("landfill", 90, -55), ("???", 90, -55)])
-@pytest.mark.parametrize("shake", [False, True])
-def test_dump_reaches_the_bin_and_comes_home(rig, name, yaw, tilt, shake):
+def test_dump_reaches_the_bin_and_comes_home(rig, name, yaw, tilt):
     gimbal, chip, _ = rig()
     chip.log.clear()
-    gimbal.dump(name, shake=shake)
+    gimbal.dump(name)
     poses = list(replay(chip.log))
     far = max(poses, key=lambda p: abs(p[2]))
     assert far[1] == pytest.approx(yaw)
-    assert far[2] == pytest.approx(tilt + (5 if tilt > 0 else -5) * shake)
+    assert far[2] == pytest.approx(tilt + (5 if tilt > 0 else -5))
     assert poses[-1][1:] == pytest.approx((0, 0))
     assert chip.us == {YAW: CAL["yaw"]["home_us"], TILT: CAL["tilt"]["home_us"]}
 
@@ -76,7 +73,7 @@ def test_dump_reaches_the_bin_and_comes_home(rig, name, yaw, tilt, shake):
 def test_nothing_snaps(rig):
     gimbal, chip, _ = rig()
     chip.log.clear()
-    gimbal.dump("landfill", shake=True)
+    gimbal.dump("landfill")
     last = {"yaw": 0.0, "tilt": 0.0}
     for _, axis, deg in chip.log:
         # fastest allowed: 1.5x the average speed, over one 20 ms step
@@ -100,7 +97,7 @@ def test_clamped(rig):
     assert gimbal.pos["yaw"] == 95
     gimbal.yaw_to(-400)
     assert gimbal.pos["yaw"] == -35
-    gimbal.dump("organics", shake=True)
+    gimbal.dump("organics")
     assert max(d for _, a, d in chip.log if a == "tilt") == pytest.approx(65)
     with pytest.raises(ValueError):
         gimbal.tilt_to(float("nan"))
@@ -129,24 +126,6 @@ def test_dance_is_legal(rig):
 
 
 def test_bad_calibration_is_refused():
-    for bad in ({"us_per_deg": 3.0}, {"home_us": 900.0}):
+    for bad in ({"us_per_deg": 3.0}, {"home_us": 900.0}, {"channel": YAW}):
         with pytest.raises(SystemExit):
             g.check_calibration({**CAL, "tilt": {**CAL["tilt"], **bad}})
-
-
-def test_needs_channels(monkeypatch):
-    monkeypatch.setattr(cfg, "YAW_CHANNEL", None)
-    with pytest.raises(SystemExit):
-        g.Gimbal(driver=object())
-
-
-def test_weight_check(rig, monkeypatch):
-    from weight import WeightCheck
-    gimbal, _, _ = rig()
-    gimbal.cal = {**CAL, "baseline_ma": 100}
-    sensor = type("S", (), {"current": -180.0})()
-    check = WeightCheck(gimbal, sensor)
-    assert not check.suspicious("PAPER")            # no limit set yet
-    monkeypatch.setitem(cfg.MAX_EXTRA_MA, "paper", 50)
-    assert check.suspicious("PAPER")
-    assert gimbal.pos["tilt"] == 0

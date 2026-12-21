@@ -12,4 +12,3 @@ data/
 collected/
 # measured on each machine
 hardware/calibration.json
-empty_tray.png

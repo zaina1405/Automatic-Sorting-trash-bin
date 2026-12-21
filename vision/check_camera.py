@@ -1,13 +1,9 @@
 """One-shot check of what the camera, the model and the cloud each see.
 
-Put an item on the tray, then:
+Put an item on the plate, then:
 
     python vision/check_camera.py --model best_v02_ncnn_model
     python vision/check_camera.py --model best_v02_ncnn_model --cloud
-
-Mark which part of the picture is the tray (drag a box, then Enter):
-
-    python vision/check_camera.py --pick-tray
 
 Saves the frame as check.jpg (with boxes as check_boxes.jpg) and prints every
 box the model finds down to 5% confidence, so you can tell "the model sees it
@@ -21,17 +17,13 @@ from ultralytics import YOLO
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--model")
-    ap.add_argument("--pick-tray", action="store_true",
-                    help="drag a box around the tray and print TRAY_ROI")
+    ap.add_argument("--model", required=True)
     ap.add_argument("--camera", type=int, default=0)
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--cloud", action="store_true", help="also ask the cloud model")
     args = ap.parse_args()
-    if not (args.model or args.pick_tray):
-        ap.error("--model or --pick-tray is required")
 
     cap = cv2.VideoCapture(args.camera)
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
@@ -42,12 +34,6 @@ def main() -> None:
     cap.release()
     if not ok:
         raise SystemExit(f"no picture from camera {args.camera}: check the USB cable")
-    if args.pick_tray:
-        x, y, w, h = cv2.selectROI("drag a box around the tray, then Enter", frame)
-        H, W = frame.shape[:2]
-        print(f"In hardware/bin_config.py set:\nTRAY_ROI = "
-              f"({x / W:.3f}, {y / H:.3f}, {w / W:.3f}, {h / H:.3f})")
-        return
     cv2.imwrite("check.jpg", frame)
     print(f"camera: {frame.shape[1]}x{frame.shape[0]}, mean brightness "
           f"{frame.mean():.0f}/255 (under ~40 is too dark), saved check.jpg")

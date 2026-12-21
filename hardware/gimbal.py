@@ -13,7 +13,6 @@ All numbers are in bin_config.py. Run hardware/calibrate.py first, then:
 
     python hardware/gimbal.py --dry-run    # print the moves, no hardware
     python hardware/gimbal.py --test       # EMPTY tray: home, each bin, home
-    python hardware/gimbal.py --test --shake
     python hardware/gimbal.py --dance
 """
 import json
@@ -44,16 +43,10 @@ class PCA9685:
         return count * self.us_per_count if count else None
 
 
-def channels() -> dict:
-    ch = {"yaw": cfg.YAW_CHANNEL, "tilt": cfg.TILT_CHANNEL}
-    if None in ch.values() or ch["yaw"] == ch["tilt"]:
-        raise SystemExit("Set YAW_CHANNEL and TILT_CHANNEL in hardware/bin_config.py first "
-                         "(two different PCA9685 channels, 0-15).")
-    return ch
-
-
 def check_calibration(cal: dict) -> None:
     """Refuse numbers that can't be right, rather than drive into a hard stop."""
+    if cal["yaw"]["channel"] == cal["tilt"]["channel"]:
+        raise SystemExit("yaw and tilt are on the same channel. Calibrate again.")
     for axis, (lo, hi) in cfg.LIMITS.items():
         ratio = cal[axis]["us_per_deg"] / cfg.NOMINAL_US_PER_DEG
         if not 0.8 < ratio < 1.2:
@@ -102,11 +95,10 @@ class Gimbal:
             print("[dry run] servos off, printing moves only")
             self.pos = {"yaw": 0.0, "tilt": 0.0}
             return
-        self.channel = channels()
         self.cal = load_calibration()
         self.driver = driver or PCA9685()
         for axis in self.pos:
-            us = self.driver.read(self.channel[axis])
+            us = self.driver.read(self.cal[axis]["channel"])
             if us is not None:
                 self.pos[axis] = to_deg(self.cal[axis], us)
         self.home()
@@ -116,7 +108,7 @@ class Gimbal:
     def _write(self, axis: str, deg: float) -> None:
         lo, hi = cfg.LIMITS[axis]
         deg = max(lo, min(hi, deg))
-        self.driver.write(self.channel[axis], to_us(self.cal[axis], deg))
+        self.driver.write(self.cal[axis]["channel"], to_us(self.cal[axis], deg))
         self.pos[axis] = deg
 
     def _move(self, axis: str, target: float, seconds_for) -> None:
@@ -164,7 +156,7 @@ class Gimbal:
         self.yaw_to(0)
         self.wait(cfg.HOME_SETTLE_S)
 
-    def dump(self, bin_name: str, shake: bool = False) -> None:
+    def dump(self, bin_name: str) -> None:
         yaw, tilt = cfg.BINS.get(bin_name, cfg.BINS["landfill"])
         if self.tilt is not None:
             tilt = math.copysign(self.tilt, tilt)
@@ -173,11 +165,9 @@ class Gimbal:
         self.wait(cfg.YAW_SETTLE_S)
         self.tilt_to(tilt)
         self.wait(cfg.DUMP_HOLD_S)
-        if shake:
-            for _ in range(cfg.SHAKE_TIMES):
-                self.tilt_to(tilt + cfg.SHAKE_DEG)
-                self.tilt_to(tilt - cfg.SHAKE_DEG)
-            self.tilt_to(tilt)
+        for _ in range(cfg.SHAKE_TIMES):
+            self.tilt_to(tilt + cfg.SHAKE_DEG)
+            self.tilt_to(tilt - cfg.SHAKE_DEG)
         self.home()
 
     def dance(self) -> None:
@@ -194,7 +184,6 @@ if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description="Test the gimbal with an EMPTY tray.")
     ap.add_argument("--test", action="store_true", help="home, each bin's dump pose, home")
-    ap.add_argument("--shake", action="store_true", help="with --test: include the shake")
     ap.add_argument("--dance", action="store_true", help="just do the dance")
     ap.add_argument("--dry-run", action="store_true", help="print the moves, no hardware")
     args = ap.parse_args()
@@ -209,7 +198,7 @@ if __name__ == "__main__":
                 if not args.dry_run:
                     input(f"Tray empty, hands clear? Enter to dump into {name}...")
                 print(name)
-                gimbal.dump(name, shake=args.shake)
+                gimbal.dump(name)
     except KeyboardInterrupt:
         print("\nstopping: going home")
     finally:
