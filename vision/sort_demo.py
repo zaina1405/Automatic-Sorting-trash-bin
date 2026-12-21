@@ -8,7 +8,7 @@ image + YOLO label, so the bin builds its own dataset from real use.
     python vision/sort_demo.py --model best.pt
     python vision/sort_demo.py --model best.pt --no-feedback   # just sort
     python vision/sort_demo.py --model best.pt --auto          # hands-free
-    python vision/sort_demo.py --model best.pt --auto --servo  # and move the gimbal
+    python vision/sort_demo.py --model best.pt --auto --servo  # and tilt the plate
     python vision/sort_demo.py --model best.pt --auto --servo --no-feedback \
         --lcd --headless                                       # no monitor needed
 
@@ -16,23 +16,25 @@ Keys in the camera window:
     SPACE  sort the current item now, then answer in the terminal
     q      quit
 
-    r      (auto mode) retake the empty-tray photo
+    r      (auto mode) re-capture the empty-plate reference
 
-Auto mode (--auto) compares the tray to a photo of it empty. When something is
-on it and has been still for 0.5 s, the model looks at every frame until the
-same bin wins 5 frames in a row at 70% or more. Anything suspicious goes to
-landfill: no agreement within 3 s, or more than one item. After each dump it
-checks that the tray is empty, retries once with a shake, and if the item is
-still there it stops and raises the alarm until someone clears the tray.
-The numbers are in hardware/bin_config.py; the logic is in vision/decision.py.
+Auto mode (--auto) waits for the model to see something, then watches it for
+--hold seconds (3) and sorts into the bin most frames agreed on. A box that
+keeps flickering in and out is ignored as a hallucination, and frames that
+can't agree send the item to landfill. After a sort it waits --cooldown
+seconds (5) before looking again.
+
+--trigger motion instead compares each frame to a photo of the empty plate
+(taken at startup), so it also catches items the model can't box at all.
+It needs the camera fixed on the plate with steady lighting.
 
 Saved under --log-dir (default: collected/):
     images/*.jpg, labels/*.txt   YOLO-format training data
     unlabeled/*.jpg              misses with no usable box: label these by hand
     decisions.csv                every decision, for measuring real accuracy
 
-In auto mode, every sort also saves the photo taken just before the tray
-moves (turn off with --no-photo-log). With --cloud, the cloud model names the
+In auto mode, every sort also saves the photo taken just before the plate
+tilts (turn off with --no-photo-log). With --cloud, the cloud model names the
 item's material too: when it is sure and agrees with its own bin choice, the
 photo is saved to images/ + labels/ with the local model's box and the cloud's
 class, ready for training/retrain.py. Everything else goes to unlabeled/.
@@ -40,13 +42,13 @@ Each sort is logged in sorts.csv.
 
 Easter eggs in auto mode (vision/idle_fun.py, turn off with --no-fun): while
 idle the LCD alternates the smiley with recycling facts and a sort counter,
-the tray dances once after --idle-dance seconds (270) of nothing, and it
+the plate dances once after --idle-dance seconds (270) of nothing, and it
 dances whenever the camera sees a QR code that says "trashbin:dance".
 """
 import argparse
 import csv
 import random
-import signal
+from collections import Counter
 import sys
 import time
 from datetime import datetime
@@ -54,11 +56,6 @@ from pathlib import Path
 
 import cv2
 from ultralytics import YOLO
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware"))
-import bin_config as cfg
-from decision import Guess, SortLoop, TrayWatch, count_items
-from gimbal import Gimbal
 
 # Dataset class -> bin (matched case-insensitively). Edit for your local rules.
 CLASS_TO_BIN = {
@@ -82,37 +79,29 @@ def to_bin(label: str) -> str:
     return CLASS_TO_BIN.get(label.lower(), "landfill")
 
 
-def choose_bin(result, threshold: float):
-    """Return (bin, label, conf, box_index) for the model's best guess.
+def choose_bin(result, threshold: float, margin: float = 0.0):
+    """Return (bin, label, conf, box_index).
 
-    Under `threshold` it goes to landfill: one wrong item in the blue bin can
-    spoil a whole load, while one recyclable in landfill costs very little."""
+    Unsure items go to landfill: one wrong item in the blue bin can spoil a
+    whole load, while one recyclable in landfill costs very little. Unsure
+    means the best guess is under `threshold`, or a second guess for a
+    different bin is within `margin` of it (the model can't decide)."""
     boxes = result.boxes
     if boxes is None or len(boxes) == 0:
         return "none", None, 0.0, None
     i = int(boxes.conf.argmax())
     label = result.names[int(boxes.cls[i])]
     conf = float(boxes.conf[i])
-    return (to_bin(label) if conf >= threshold else "landfill"), label, conf, i
-
-
-def tray_only(result):
-    """Drop boxes centred outside the tray, like a bin or a person behind it."""
-    x, y, w, h = cfg.TRAY_ROI
-    if result.boxes is None or (x, y, w, h) == (0, 0, 1, 1):
-        return result
-    c = result.boxes.xywhn
-    return result[(c[:, 0] >= x) & (c[:, 0] <= x + w) & (c[:, 1] >= y) & (c[:, 1] <= y + h)]
-
-
-def look(result) -> Guess:
-    """One frame's guess, for SortLoop."""
-    _, label, conf, _ = choose_bin(result, 0.0)
-    if label is None:
-        return Guess()
-    sure = [b for b, c in zip(result.boxes.xyxy.tolist(), result.boxes.conf.tolist())
-            if c >= cfg.MULTI_CONF]
-    return Guess(to_bin(label), label, conf, count_items(sure))
+    if conf < threshold:
+        return "landfill", label, conf, i
+    bin_name = to_bin(label)
+    for j in range(len(boxes)):
+        if j == i:
+            continue
+        other = result.names[int(boxes.cls[j])]
+        if to_bin(other) != bin_name and conf - float(boxes.conf[j]) < margin:
+            return "landfill", label, conf, i
+    return bin_name, label, conf, i
 
 
 def yolo_line(cls_id: int, xywhn) -> str:
@@ -167,44 +156,175 @@ def ask_feedback(names: dict, predicted: str | None, bin_name: str):
     return False, None
 
 
-class Alarm:
-    """Blinks an LED or beeps an active buzzer, if ALARM_PIN is set."""
+class SortController:
+    """Auto mode: sort only after the model has agreed with itself for a while.
 
-    def __init__(self):
-        self.out = None
-        if cfg.ALARM_PIN is not None:
-            from gpiozero import LED
-            self.out = LED(cfg.ALARM_PIN)
+        idle      nothing detected, do nothing
+        checking  a box appeared: collect a guess from every frame for `hold`
+                  seconds, so one odd frame (a hallucination) can't trigger
+        sorting   decided: the caller tips the plate
+        cooldown  wait `cooldown` seconds, then back to idle
 
-    def on(self) -> None:
-        if self.out:
-            self.out.blink(0.3, 0.3)
+    The decision is the bin most frames voted for. If the box was missing in
+    too many frames it was probably a hallucination, so nothing happens. If
+    the frames disagree too much, the item goes to landfill."""
 
-    def off(self) -> None:
-        if self.out:
-            self.out.off()
+    GONE_S = 1.0   # no box for this long while checking = the item left
+
+    def __init__(self, hold: float = 3.0, cooldown: float = 5.0,
+                 presence: float = 0.7, agree: float = 0.6):
+        self.hold, self.cooldown = hold, cooldown
+        self.presence, self.agree = presence, agree
+        self.state = "idle"
+        self.start = self.until = self.last_seen = 0.0
+        self.votes = []
+
+    def status(self, now: float) -> str:
+        if self.state == "checking":
+            return f"checking {now - self.start:.1f}/{self.hold:.0f}s"
+        if self.state == "cooldown":
+            return f"cooldown {max(0.0, self.until - now):.0f}s"
+        return self.state
+
+    def update(self, now: float, bin_name: str, label, conf: float):
+        """Feed one frame's best guess. Returns (bin, label, conf) once a
+        decision is made, else None."""
+        seen = label is not None
+        if self.state == "cooldown":
+            if now < self.until:
+                return None
+            self.state = "idle"
+        if self.state == "sorting":
+            return None
+        if self.state == "idle":
+            if not seen:
+                return None
+            self.state, self.start, self.votes = "checking", now, []
+        if seen:
+            self.last_seen = now
+            self.votes.append((bin_name, label, conf))
+        else:
+            self.votes.append(None)
+            if now - self.last_seen > self.GONE_S:
+                self.state = "idle"      # the item went away before we decided
+                return None
+        if now - self.start < self.hold:
+            return None
+        return self._decide()
+
+    def _decide(self):
+        hits = [v for v in self.votes if v]
+        if len(hits) < self.presence * len(self.votes):
+            print(f"ignored: a box in only {len(hits)}/{len(self.votes)} frames")
+            self.state = "idle"
+            return None
+        bin_name, n = Counter(b for b, _, _ in hits).most_common(1)[0]
+        in_bin = [(lab, c) for b, lab, c in hits if b == bin_name]
+        label = Counter(lab for lab, _ in in_bin).most_common(1)[0][0]
+        conf = sum(c for _, c in in_bin) / len(in_bin)
+        if n < self.agree * len(hits):
+            print(f"unsure: {bin_name} in only {n}/{len(hits)} frames -> landfill")
+            bin_name = "landfill"
+        self.state = "sorting"
+        return bin_name, label, conf
+
+    def sorted_item(self, now: float) -> None:
+        self.state, self.until = "cooldown", now + self.cooldown
 
 
-def report_stuck(args, screen, alarm, bin_name: str) -> None:
-    print(f"ERROR: something is stuck on the tray after two tries ({bin_name}). "
-          "Clear it by hand and I'll carry on.")
-    with (Path(args.log_dir) / "errors.csv").open("a", newline="") as f:
-        csv.writer(f).writerow([datetime.now().isoformat(timespec="seconds"),
-                                "stuck item", bin_name])
-    if screen:
-        screen.show("STUCK! Please", "clear the tray")
-    alarm.on()
+class PlateWatcher:
+    """Detects an item landing by comparing frames to an empty-plate photo."""
+
+    SIZE = (160, 120)       # compare small, blurred images: fast and noise-tolerant
+    PIXEL_DIFF = 25         # grey-level change that counts as "different"
+    MOTION = 0.005          # changed fraction between frames that counts as moving
+
+    def __init__(self, change: float, stable_frames: int):
+        self.change, self.stable_frames = change, stable_frames
+        self.reference = None
+        self.empty = None               # the startup photo of the truly empty plate
+        self.prev = None
+        self.still = 0
+        self.state = "ready"            # ready -> (sort) -> settling -> ready
+
+    def _prep(self, frame):
+        g = cv2.cvtColor(cv2.resize(frame, self.SIZE), cv2.COLOR_BGR2GRAY)
+        return cv2.GaussianBlur(g, (5, 5), 0)
+
+    def _frac(self, a, b) -> float:
+        return float((cv2.absdiff(a, b) > self.PIXEL_DIFF).mean())
+
+    def set_reference(self, frame) -> None:
+        self.reference = self._prep(frame).astype("float32")
+        if self.empty is None:
+            self.empty = self.reference.copy()
+
+    def update(self, frame) -> bool:
+        """Feed one frame. Returns True once when a settled item should be sorted."""
+        g = self._prep(frame)
+        if self.reference is None:
+            self.set_reference(frame)
+        ref = cv2.convertScaleAbs(self.reference)
+        occupied = self._frac(g, ref) > self.change
+        moving = self.prev is not None and self._frac(g, self.prev) > self.MOTION
+        self.prev = g
+
+        if self.state == "settling":
+            # after a sort (or a false alarm) wait for the scene to stop moving,
+            # then take whatever is there now as the new "empty" picture, so a
+            # stuck item or a lighting change can't jam it like before
+            self.still = 0 if moving else self.still + 1
+            if self.still >= 2 * self.stable_frames:
+                self.set_reference(frame)
+                self.state, self.still = "ready", 0
+            return False
+        if not occupied:
+            # slowly follow lighting changes while the plate is empty
+            cv2.accumulateWeighted(g.astype("float32"), self.reference, 0.05)
+            self.still = 0
+            self.state = "ready"
+            return False
+        if self.state != "ready":
+            return False
+        if self._frac(g, cv2.convertScaleAbs(self.empty)) <= self.change:
+            # back to the empty plate we started with (e.g. a stuck item fell
+            # off after a sort): nothing new arrived, so don't sort
+            self.reference = self.empty.copy()
+            return False
+        self.still = 0 if moving else self.still + 1
+        return self.still >= self.stable_frames
+
+    def item_box(self, frame):
+        """Normalised (x, y, w, h) box around whatever differs from the empty
+        plate, or None. Lets us label items the model couldn't box."""
+        if self.reference is None:
+            return None
+        g = self._prep(frame)
+        mask = (cv2.absdiff(g, cv2.convertScaleAbs(self.reference)) > self.PIXEL_DIFF)
+        mask = cv2.morphologyEx(mask.astype("uint8") * 255, cv2.MORPH_CLOSE,
+                                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            return None
+        x, y, w, h = cv2.boundingRect(max(contours, key=cv2.contourArea))
+        W, H = self.SIZE
+        if w * h < 0.005 * W * H:
+            return None
+        return ((x + w / 2) / W, (y + h / 2) / H, w / W, h / H)
+
+    def sorted_item(self) -> None:
+        self.state, self.still = "settling", 0
 
 
-def dance(gimbal, screen, why: str) -> None:
+def dance(plate, screen, why: str) -> None:
     print(f"dance! ({why})")
     if screen:
         screen.show("\x00\x01 Dance time!", "\x02\x03")
-    gimbal.dance()
+    plate.dance()
 
 
 def item_box(args, frame, result, idx):
-    """Where the item is: the area that changed since the tray was empty if we
+    """Where the item is: the area that changed since the plate was empty if we
     track that (it doesn't depend on the model being right), else the model's box."""
     watcher = getattr(args, "watcher", None)
     box = watcher.item_box(frame) if watcher else None
@@ -269,7 +389,7 @@ def ask_cloud(args, frame, result, idx, local_bin, detail, screen):
             return local_bin, detail + " | cloud failed, local answer", "offline guess", None
         return "landfill", detail + " | cloud failed -> landfill", "no internet", None
     if answer["item_prob"] < 0.3:
-        return "none", f"cloud: tray looks empty ({answer['item_prob']:.0%} item), not sorting", "", answer
+        return "none", f"cloud: plate looks empty ({answer['item_prob']:.0%} item), not sorting", "", answer
     cloud_bin, cloud_conf = answer["bin"], answer["bin_conf"]
     from cloud_classifier import OBJECTS
     obj, obj_conf = answer.get("object"), answer.get("object_conf", 0.0)
@@ -303,7 +423,7 @@ def log_sort(args, frame, result, idx, name_to_id, local, answer, final_bin) -> 
     stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     if final_bin == "none":
         if answer["item_prob"] <= 0.05:
-            # a false alarm on an empty tray: save it as a background image
+            # a false alarm on an empty plate: save it as a background image
             # (empty label file), which teaches the model there's nothing there
             cv2.imwrite(str(args.photo_log.images / f"{stem}.jpg"), frame)
             (args.photo_log.labels / f"{stem}.txt").write_text("")
@@ -341,10 +461,15 @@ def main() -> None:
     # which looks zoomed in. The model resizes to --imgsz anyway.
     ap.add_argument("--width", type=int, default=1280, help="camera capture width")
     ap.add_argument("--height", type=int, default=720, help="camera capture height")
-    ap.add_argument("--threshold", type=float, default=cfg.CONFIDENCE,
+    ap.add_argument("--threshold", type=float, default=0.50,
                     help="minimum confidence to sort out of landfill")
+    ap.add_argument("--margin", type=float, default=0.15,
+                    help="landfill it if a guess for another bin is this close to the best one")
     ap.add_argument("--min-conf", type=float, default=0.25,
                     help="minimum confidence to draw a box")
+    ap.add_argument("--trigger-conf", type=float, default=0.4,
+                    help="(auto mode) boxes weaker than this don't count as an item "
+                         "being there, so faint false boxes can't start a sort")
     ap.add_argument("--imgsz", type=int, default=640, help="model input size")
     ap.add_argument("--extra-classes", default="LANDFILL",
                     help="comma-separated new classes you can label that the model "
@@ -353,15 +478,25 @@ def main() -> None:
     ap.add_argument("--no-feedback", action="store_true",
                     help="don't ask or save anything, just sort")
     ap.add_argument("--servo", action="store_true",
-                    help="move the gimbal (needs the PCA9685 and calibration)")
+                    help="tilt the plate into the chosen bin (needs the PCA9685 and hardware/calibrate.py)")
     ap.add_argument("--tilt", type=float, default=None,
-                    help="dump angle to try instead of the one in bin_config.py")
+                    help="tray tilt in degrees when dumping (default 55, max 65)")
     ap.add_argument("--auto", action="store_true",
-                    help="sort automatically when an item settles on the tray")
-    ap.add_argument("--change", type=float, default=cfg.CHANGE,
-                    help="auto mode: fraction of the tray that must change to count as an item")
-    ap.add_argument("--new-reference", action="store_true",
-                    help="auto mode: retake the empty-tray photo at startup (tray must be empty)")
+                    help="sort automatically when an item settles on the plate")
+    ap.add_argument("--trigger", choices=["detect", "motion", "hybrid"], default=None,
+                    help="auto mode: 'detect' waits for the model to agree with itself "
+                         "for --hold seconds; 'motion' compares to an empty-plate photo, "
+                         "so it reacts to anything, even items the model can't see "
+                         "(best with --cloud); 'hybrid' sorts on whichever fires "
+                         "first. Default: hybrid with --cloud, else detect")
+    ap.add_argument("--hold", type=float, default=3.0,
+                    help="auto mode (detect): seconds of steady guesses before sorting")
+    ap.add_argument("--cooldown", type=float, default=5.0,
+                    help="auto mode (detect): seconds to wait after a sort")
+    ap.add_argument("--change", type=float, default=0.02,
+                    help="auto mode: fraction of the image that must change to count as an item")
+    ap.add_argument("--stable-frames", type=int, default=3,
+                    help="auto mode: still frames in a row before sorting")
     ap.add_argument("--lcd", nargs="?", const="gpio", metavar="KIND",
                     help='show results on the LCD: "gpio" (default, wired to the Pi) '
                          'or an I2C backpack address like 0x27')
@@ -391,14 +526,10 @@ def main() -> None:
                     help="no camera window, for running without a monitor; stop with Ctrl+C")
     args = ap.parse_args()
 
-    # without --servo the gimbal only prints its moves
-    gimbal = Gimbal(dry_run=not args.servo, tilt=args.tilt)
-    args.weight = None
-    if cfg.WEIGHT_CHECK and args.servo:
-        from weight import WeightCheck
-        if "baseline_ma" not in gimbal.cal:
-            raise SystemExit("weigh the empty tray first: python hardware/calibrate.py baseline")
-        args.weight = WeightCheck(gimbal)
+    # without --servo the plate runs in dry-run mode and just prints its moves
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware"))
+    from gimbal import Gimbal
+    plate = Gimbal(dry_run=not args.servo, tilt=args.tilt)
     from lcd import Screen
     screen = Screen(args.lcd) if args.lcd else None
     if screen:
@@ -422,8 +553,10 @@ def main() -> None:
     name_to_id = {v: k for k, v in names.items()}
     collector = None if args.no_feedback else Collector(Path(args.log_dir))
     args.class_names = list(names.values())
+    if args.trigger is None:
+        args.trigger = "hybrid" if args.cloud else "detect"
     args.fun = None
-    if args.auto and not args.no_fun:
+    if args.auto and args.trigger in ("detect", "hybrid") and not args.no_fun:
         from idle_fun import IdleFun
         args.fun = IdleFun(dance_after=args.idle_dance)
     args.photo_log = None
@@ -446,128 +579,81 @@ def main() -> None:
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {args.camera}; try --camera 1")
 
-    watcher = loop = None
-    if args.auto:
-        watcher, loop = TrayWatch(args.change), SortLoop(args.threshold)
-        load_reference(cap, watcher, args.new_reference)
+    ctrl = (SortController(args.hold, args.cooldown)
+            if args.auto and args.trigger in ("detect", "hybrid") else None)
+    watcher = (PlateWatcher(args.change, args.stable_frames)
+               if args.auto and args.trigger in ("motion", "hybrid") else None)
     args.watcher = watcher
-    Path(args.log_dir).mkdir(parents=True, exist_ok=True)
-    # systemd stops us with SIGTERM: treat it like Ctrl+C so the tray goes home
-    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    if watcher:
+        print("Auto mode: keep the plate EMPTY for a moment while I take a reference.")
+        for _ in range(10):        # let the camera's exposure settle
+            cap.read()
+        ok, frame = cap.read()
+        if ok:
+            watcher.set_reference(frame)
     if screen:
         screen.idle()
     try:
-        run(args, cap, model, names, name_to_id, collector, watcher, loop, gimbal, screen)
+        run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, screen)
     except KeyboardInterrupt:
         pass
     finally:
         cap.release()
         if not args.headless:
             cv2.destroyAllWindows()
-        gimbal.home()
+        plate.home()
         if screen:
             screen.close()
 
 
-def read_fresh(cap):
-    """Skip frames the camera buffered while we were busy, then read one."""
-    for _ in range(5):
-        cap.grab()
-    return cap.read()
-
-
-def load_reference(cap, watcher, retake: bool) -> None:
-    """Use the stored empty-tray photo, or take it now if there isn't one."""
-    for _ in range(10):        # let the camera's exposure settle
-        cap.read()
-    photo = None if retake else cv2.imread(str(cfg.EMPTY_TRAY_PHOTO))
-    if photo is None:
-        ok, photo = cap.read()
-        if not ok:
-            raise SystemExit("no picture from the camera")
-        cv2.imwrite(str(cfg.EMPTY_TRAY_PHOTO), photo)
-        print(f"took a new empty-tray photo: {cfg.EMPTY_TRAY_PHOTO} (check that it IS empty)")
-    watcher.set_reference(photo)
-
-
-def dump(args, gimbal, watcher, loop, cap, bin_name: str, shake: bool = False) -> None:
-    gimbal.dump(bin_name, shake=shake)
-    if loop:
-        watcher.reset()
-        if gimbal.dry_run:
-            loop.wait_for_empty()   # nothing moved: wait for you to take the item off
-        else:
-            loop.dumped()           # next: check that the tray really is empty
-        read_fresh(cap)
-
-
-def run(args, cap, model, names, name_to_id, collector, watcher, loop, gimbal, screen) -> None:
-    alarm = Alarm()
-    fun = args.fun
-    last_bin, waiting_since, last_qr_dance = "landfill", time.time(), 0.0
-
-    def predict(frame):
-        return tray_only(model.predict(frame, imgsz=args.imgsz, conf=args.min_conf,
-                                       verbose=False)[0])
-
+def run(args, cap, model, names, name_to_id, collector, watcher, ctrl, plate, screen) -> None:
     while True:
         ok, frame = cap.read()
         if not ok:
             break
-        now = t0 = time.time()
-        # in auto mode the model only runs once an item has settled
-        result = predict(frame) if not loop or loop.state == "judging" else None
+        t0 = time.time()
+        result = model.predict(frame, imgsz=args.imgsz, conf=args.min_conf,
+                               verbose=False)[0]
         fps = 1.0 / max(time.time() - t0, 1e-6)
-        bin_name, label, conf, idx = (
-            choose_bin(result, args.threshold) if result is not None else ("none", None, 0.0, None))
-        decision = None
-        if loop:
-            watcher.update(now, frame)
-            if (fun and loop.state in ("ready", "settling", "judging")
-                    and fun.saw_dance_code(frame)):
-                if now - last_qr_dance > 20:
-                    last_qr_dance = now
-                    dance(gimbal, screen, "QR code")
-                watcher.reset()
-                loop.wait_for_empty()       # don't sort the QR card itself
-                continue
-            event = loop.update(now, watcher.occupied, watcher.still_for,
-                                look(result) if result is not None else None)
-            if event == "retry":
-                print(f"still on the tray: trying {last_bin} again with a shake")
-                dump(args, gimbal, watcher, loop, cap, last_bin, shake=True)
-                continue
-            if event == "fault":
-                report_stuck(args, screen, alarm, last_bin)
-            elif event == "cleared":
-                print("tray is clear again, carrying on")
-                alarm.off()
-            elif event:
-                decision = event
-                bin_name, label, conf = decision.bin, decision.label, decision.conf
-            if loop.state == "ready" and not watcher.occupied:
-                watcher.follow_light()
-            if loop.state != "waiting":
-                waiting_since = now
-            elif now - waiting_since > 5:
-                waiting_since = now
-                print("The tray doesn't match the empty-tray photo. Clear it, or if it IS empty "
-                      "(new lighting, camera moved) press r or restart with --new-reference.")
-                if screen:
-                    screen.show("Tray not empty?", "clear it or r")
-            idle = loop.state in ("ready", "waiting")
-            if fun and fun.update_idle(now, idle) and loop.state == "ready":
-                dance(gimbal, screen, "idle too long")
-                watcher.reset()
-                loop.wait_for_empty()
-                continue
+        bin_name, label, conf, idx = choose_bin(result, args.threshold, args.margin)
+
+        now = time.time()
+        trigger = False
+        fun = args.fun
+        if fun and ctrl.state in ("idle", "checking") and fun.saw_dance_code(frame):
+            ctrl.sorted_item(now)   # don't try to sort the QR card itself
+            if watcher:
+                watcher.sorted_item()
+            if now - getattr(fun, "last_qr_dance", 0) > 20:
+                fun.last_qr_dance = now
+                dance(plate, screen, "QR code")
+        else:
+            if ctrl:    # the model has seen the same thing for --hold seconds
+                seen = label is not None and conf >= args.trigger_conf
+                decision = ctrl.update(now, bin_name if seen else "none",
+                                       label if seen else None, conf)
+                if decision:
+                    trigger = True
+                    bin_name, label, conf = decision
+            if watcher and not trigger:   # something landed and stopped moving
+                if watcher.update(frame) and (not ctrl or ctrl.state in ("idle", "checking")):
+                    trigger = True
+                    if label is None:
+                        bin_name = "landfill"   # something the model can't name
+            if fun and not trigger:
+                quiet = (ctrl.state == "idle" and label is None
+                         and (not watcher or watcher.state == "ready"))
+                if fun.update_idle(now, quiet):
+                    dance(plate, screen, "idle too long")
 
         detail = f"{label} {conf:.0%}" if label else "no item"
-        if loop and not decision:
-            detail += f" | {loop.state}"
+        if ctrl:
+            detail += f" | {ctrl.status(now)}"
+        if watcher:
+            detail += f" | plate {watcher.state}"
         key = 255
         if not args.headless:
-            view = result.plot() if result is not None else frame.copy()
+            view = result.plot()
             w = view.shape[1]
             cv2.rectangle(view, (0, 0), (w, 70), BIN_COLORS[bin_name], -1)
             cv2.putText(view, bin_name.upper(), (10, 47),
@@ -578,44 +664,30 @@ def run(args, cap, model, names, name_to_id, collector, watcher, loop, gimbal, s
                 view = cv2.resize(view, (args.view_width, int(view.shape[0] * args.view_width / w)))
             cv2.imshow("Automatic Sorting Trash Bin", view)
             key = cv2.waitKey(1) & 0xFF
-        if screen and loop and not decision:
-            page = fun.lcd_page(now) if fun and loop.state == "ready" else None
+        if screen and not trigger:
+            page = args.fun.lcd_page(now) if args.fun and ctrl and ctrl.state == "idle" else None
             if page:
                 screen.show(*page)
-            elif loop.state == "ready":
+            elif (ctrl and ctrl.state == "idle") or (watcher and watcher.state == "ready"):
                 screen.idle()
-            elif loop.state == "judging":
+            elif ctrl and ctrl.state == "checking":
                 screen.show("Checking...", f"{label} {conf:.0%}" if label else "")
         if key == ord("q"):
             break
-        if key == ord("r") and loop:
-            cv2.imwrite(str(cfg.EMPTY_TRAY_PHOTO), frame)
+        if key == ord("r") and watcher:
+            watcher.empty = None
             watcher.set_reference(frame)
-            watcher.reset()
-            loop.wait_for_empty()
-            alarm.off()
-            print("empty-tray photo retaken")
+            print("reference updated")
             continue
-        if not decision:
-            if key != ord(" ") or (loop and loop.state == "fault"):
-                continue
-            if result is None:      # SPACE in auto mode, before the item settled
-                result = predict(frame)
-                bin_name, label, conf, idx = choose_bin(result, args.threshold)
-            if loop:
-                loop.retried = False
-        elif decision.why != "agreed":
-            detail += f" | {decision.why}"
+        if key != ord(" ") and not trigger:
+            continue
+        if watcher:
+            watcher.sorted_item()
 
         local = (label, conf, bin_name)
         answer = None
-        lcd_line = ""
-        why = decision.why if decision else "agreed"
-        # several items at once always go to landfill, so there's nothing to ask
-        ask = args.cloud_client and why != "several" and (why == "agreed" or cfg.ASK_CLOUD_IF_UNSURE)
-        if ask and (bin_name != "none" or decision):
-            if (args.independent and why == "agreed" and label
-                    and args.trust.trusted(label, conf, args.threshold)):
+        if args.cloud_client and bin_name != "none":
+            if args.independent and label and args.trust.trusted(label, conf, args.threshold):
                 # the student has earned it for this kind of item: no cloud call
                 print(random.choice([
                     "son: {b} ({l}), handled it on my own. dad: *silently nods, eyes glistening*",
@@ -631,11 +703,6 @@ def run(args, cap, model, names, name_to_id, collector, watcher, loop, gimbal, s
                 if answer and bin_name != "none":
                     args.trust.record(label, son_bin, bin_name)
                     dad_says(label, son_bin, bin_name)
-        if args.weight and bin_name in ("recycling", "organics"):
-            material = answer["material"] if answer and answer["material"] else label
-            if args.weight.suspicious(material):
-                bin_name, lcd_line = "landfill", "weight is off"
-                detail += " | weight doesn't match -> landfill"
         if args.photo_log and (bin_name != "none" or answer):
             log_sort(args, frame, result, idx, name_to_id, local, answer, bin_name)
         if bin_name == "none" and answer:
@@ -652,16 +719,11 @@ def run(args, cap, model, names, name_to_id, collector, watcher, loop, gimbal, s
             unsure = bool(label) and bin_name == "landfill" and to_bin(label) != "landfill"
             screen.sorting(bin_name, label, conf, unsure)
         if bin_name != "none":
-            last_bin = bin_name
-            dump(args, gimbal, watcher, loop, cap, bin_name)
-            if fun:
-                fun.count(bin_name)
-        elif loop and answer:
-            # the cloud says nothing is there (a shadow, new light): treat what
-            # the camera sees now as the empty tray. The stored photo stays.
-            watcher.set_reference(frame)
-            watcher.reset()
-            loop.wait_for_empty()
+            plate.dump(bin_name)
+            if args.fun:
+                args.fun.count(bin_name)
+        if ctrl:
+            ctrl.sorted_item(time.time())   # cooldown starts once the plate is level again
         if collector is None:
             continue
 
@@ -673,7 +735,7 @@ def run(args, cap, model, names, name_to_id, collector, watcher, loop, gimbal, s
         lines = []
         if true_label is not None:
             # box: the model's most confident one, else the region that differs
-            # from the empty tray (auto mode); class: your answer
+            # from the empty plate (auto mode); class: your answer
             box = result.boxes.xywhn[idx] if idx is not None else (
                 watcher.item_box(frame) if watcher else None)
             if box is not None:

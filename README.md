@@ -4,14 +4,14 @@ An automatic sorting trash bin that uses a computer vision model to work out wha
 
 Mixed-up bins are a big reason recycling fails: one wrong item can contaminate a whole load. So this bin follows one rule: **if the model isn't confident, the item goes to landfill.** It never guesses into recycling.
 
-> **Status:** early prototype. The vision and cloud sorting work. The tray was redesigned as a two-axis gimbal, and its motion code still needs calibrating on the real build.
+> **Status:** early prototype. The vision demo works with a webcam today. The tilting sorting plate (servos) is next.
 
 ## How it works
 
-1. A fixed camera looks at the item on the tray.
+1. A camera looks at the item on the sorting plate.
 2. A small image classifier running on a Raspberry Pi 5 predicts the material.
 3. The material maps to a bin. Anything below the confidence threshold goes to landfill.
-4. A two-axis gimbal turns the tray to line up with that bin, then tips it.
+4. *(Coming soon)* Servos tilt a 3D-printed plate to drop the item into that bin.
 
 ## Hardware
 
@@ -19,9 +19,7 @@ Mixed-up bins are a big reason recycling fails: one wrong item can contaminate a
 | --- | --- |
 | Raspberry Pi 5 (8 GB used here; 4 GB should work) | 64-bit Raspberry Pi OS with desktop |
 | USB webcam | any UVC webcam |
-| 2 × Studica 75002 servos + PCA9685 driver + 5–6 V supply (≥ 3 A) | yaw and tilt; tie the supply ground to the Pi ground |
-| INA219 current sensor, optional | rough weight check |
-| LED or active buzzer, optional | stuck-item alarm |
+| 2 × Studica 75002 servos + PCA9685 driver + 5–6 V supply (≥ 3 A) | gimbal: yaw and tilt |
 | 16x2 HD44780 LCD, optional | shows the chosen bin |
 
 ## Quick start (vision demo)
@@ -53,19 +51,9 @@ This uses [YOLOE](https://docs.ultralytics.com/models/yoloe/), an open-vocabular
 python vision/sort_demo.py --model best.pt
 ```
 
-Runs a YOLO detector you trained yourself. Press SPACE to sort the current item, then answer in the terminal whether the bin was right; if not, pick the real class. Each answer saves the photo with a YOLO-format label to `collected/`, ready to add to the next training run, and logs the decision to `collected/decisions.csv` so you can measure real-world accuracy. Use `--no-feedback` to just sort, and `--auto` to run hands-free. In auto mode it compares the tray to a stored photo of it empty (`empty_tray.png`, taken on the first run; press `r` or use `--new-reference` to retake it).
+Runs a YOLO detector you trained yourself. Press SPACE to sort the current item, then answer in the terminal whether the bin was right; if not, pick the real class. Each answer saves the photo with a YOLO-format label to `collected/`, ready to add to the next training run, and logs the decision to `collected/decisions.csv` so you can measure real-world accuracy. Use `--no-feedback` to just sort, and `--auto` to run hands-free. In auto mode it waits until the model sees something, watches it for 3 seconds (`--hold`), and sorts into the bin most frames agreed on. A box that flickers in and out is ignored as a hallucination, and frames that keep disagreeing send the item to landfill. After each sort it waits 5 seconds (`--cooldown`) before looking again. `--trigger motion` instead compares frames to a photo of the empty plate taken at startup, which also catches items the model can't box (press `r` to retake that photo).
 
-When something is on the tray and has been still for 0.5 s, the model looks at every frame. The same bin has to win 5 frames in a row at 70% or more. Suspicious items go to landfill:
-
-- no agreement within 3 s, whether the guesses are weak or keep flipping
-- more than one item on the tray
-- with `--cloud`: any bag, wrapped item, or closed container it can't see into (the local model has no class for these)
-
-After every dump it checks that the tray is empty. If not, it tries once more with a shake. If the item is still there it stops, logs to `collected/errors.csv`, shows it on the LCD and sounds the alarm, and carries on once someone clears the tray.
-
-All these numbers are in `hardware/bin_config.py`. Set `TRAY_ROI` there so people walking past the tray don't count as items: `python vision/check_camera.py --pick-tray`.
-
-Add `--servo` to move the gimbal. Without it, the moves are only printed. Add `--lcd` to show the result on the screen (`--lcd 0x27` for an I2C backpack instead), and `--headless` to run without a camera window.
+Add `--servo` to tilt the plate into the chosen bin. Without it, the plate's moves are only printed. Add `--lcd` to show the result on the screen (`--lcd 0x27` for an I2C backpack instead), and `--headless` to run without a camera window.
 
 The camera opens at 1280x720 by default, which uses the full width of most webcams' sensors (640x480 crops the middle and looks zoomed in). Use `--width`/`--height` to change it.
 
@@ -111,7 +99,7 @@ A yaw servo in the base turns the whole yoke, and a tilt servo on the yoke tips 
 | Recycling | 150° | −30° | −55° |
 | Trash (`landfill`) | 270° | +90° | −55° |
 
-Every angle is clamped to yaw −35…+95° and tilt ±65°. Only one servo moves at a time, yaw only moves while the tray is level, and every move is ramped.
+Every angle is clamped to yaw −35…+95° and tilt ±65°. Only one servo moves at a time, yaw only moves while the tray is level, and every move is ramped. The numbers are in `hardware/bin_config.py`.
 
 Wiring:
 
@@ -126,23 +114,18 @@ The servos are powered from the separate 5–6 V supply on the PCA9685's V+ term
 
 **First-time setup**, with the tray empty:
 
-1. Set `YAW_CHANNEL` and `TILT_CHANNEL` in `hardware/bin_config.py`.
-2. Level the tray by hand, pointing at 0°, *then* switch on the servo power. A hobby servo can't report where it is, so its first move after power-on is a jump, not a ramp.
-3. `python hardware/calibrate.py`. Jog each servo to HOME and press Enter, then to a known angle (+90° yaw, +55° tilt, using a phone level) and press Enter. This saves the HOME pulse, the µs per degree and the direction to `hardware/calibration.json`.
-4. It then moves each axis +10° and asks if it went the right way: +tilt lowers the tray's +X end, +yaw turns the +X end toward the compost bin. Answer `n` and it flips that axis's invert flag. Run `python hardware/calibrate.py check` to confirm.
-5. `python hardware/gimbal.py --test` dumps into each bin and comes home, waiting for Enter before each.
+1. Level the tray by hand, pointing at 0°, *then* switch on the servo power. A hobby servo can't report where it is, so its first move after power-on is a jump, not a ramp.
+2. `python hardware/calibrate.py`. Enter the PCA9685 channel each servo is plugged into, jog each servo to HOME and press Enter, then to a known angle (+90° yaw, +55° tilt, using a phone level) and press Enter. This saves the HOME pulse, the µs per degree and the direction to `hardware/calibration.json`.
+3. It then moves each axis +10° and asks if it went the right way: +tilt lowers the tray's +X end, +yaw turns the +X end toward the compost bin. Answer `n` and it flips that axis's invert flag. Run `python hardware/calibrate.py check` to confirm.
+4. `python hardware/gimbal.py --test` dumps into each bin and comes home, waiting for Enter before each.
 
-`python hardware/gimbal.py --dry-run` prints the moves without hardware, and `python -m pytest tests` checks the motion rules and sorting logic.
-
-### Weight check (optional)
-
-An INA219 on the tilt servo's power line can catch "paper" that weighs as much as a full can. **Bridge its A0 pad first:** it ships at I2C address 0x40, the same as the PCA9685, and the bridge moves it to 0x41. Then run `python hardware/calibrate.py baseline` with an empty tray, set `WEIGHT_CHECK = True`, and watch the printed readings for real items before filling in `MAX_EXTRA_MA`.
+`python hardware/gimbal.py --dry-run` prints the moves without hardware, and `python -m pytest tests` checks the motion rules.
 
 ### Cloud second opinion (optional)
 
 The local model is good at *finding* an item but can be confidently wrong
 about *what* it is when it has never seen something like it. With `--cloud`,
-YOLO still spots the item, then a close-up and a photo of the whole tray are
+YOLO still spots the item, then a close-up and a photo of the whole plate are
 sent to OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions).
 The cloud names the object from a list of everyday items ("crumpled paper",
 "aluminum or steel can", ...) and the bin comes from the `OBJECTS` table in
@@ -153,11 +136,12 @@ the cloud can't be reached (one retry, `--cloud-timeout` 12 s each) the item
 goes to landfill, or to the local model's guess with `--offline local`.
 `collected/last_cloud.jpg` is the close-up the cloud last saw.
 
-With `--cloud`, an item the local model can't settle within 3 seconds is sent
-to the cloud before it is trashed (`ASK_CLOUD_IF_UNSURE` in
-`hardware/bin_config.py`), and items the local model can't see still reach it.
-The same call checks that there really is an item, so a false alarm doesn't
-move the tray.
+With `--cloud` the trigger defaults to `hybrid`: a sort starts when the model
+has seen an item for 3 seconds *or* when something lands on the plate and
+stops moving, so items the local model can't see still reach the cloud. The
+same call checks that there really is an item, so a false alarm doesn't tilt
+the plate. Keep the plate empty for the first couple of seconds after
+starting; press `r` to retake the empty-plate photo.
 
 Put the API key in a file outside the repo. The sorter reads it from there,
 so it also works for the start-on-boot service:
@@ -171,7 +155,7 @@ python vision/sort_demo.py --model best_ncnn_model --auto --servo --no-feedback 
 ```
 
 **Learning from the cloud.** In auto mode every sort saves the photo taken
-just before the tray moves. With `--cloud` the same request also asks which
+just before the plate tilts. With `--cloud` the same request also asks which
 of the local model's classes the item is. When the cloud is sure and that
 class belongs in the bin it chose, the photo is saved to `collected/images/`
 and `collected/labels/` with the local model's box, so
@@ -217,14 +201,14 @@ An LCD with a PCF8574 I2C backpack also works: plug it into the PCA9685's second
 
 ### Easter eggs
 
-In auto mode, while nothing is on the tray:
+In auto mode, while nothing is on the plate:
 
 - The LCD alternates the smiley with recycling facts (each one sourced in
   `vision/idle_fun.py`) and a count of what it has sorted so far.
-- After 4.5 minutes idle the tray does a little dance once (`--idle-dance
+- After 4.5 minutes idle the plate does a little dance once (`--idle-dance
   SECONDS`, 0 = never).
 - Hold up a QR code that says `trashbin:dance` and it dances on demand. Hold
-  it above the tray rather than leaving it on top; the bin won't try to sort it.
+  it above the plate rather than leaving it on top; the bin won't try to sort it.
 
 `python hardware/gimbal.py --dance` tests the dance on its own, and `--no-fun`
 turns all of this off.
@@ -247,7 +231,7 @@ Known limits:
 - TrashNet has **no food or organics class**, so the demo can't pick compost yet.
 - TrashNet photos are single items on a plain white background. Point the camera at a plain, light, evenly lit surface for the best results.
 
-A model fine-tuned on photos taken on the bin's own tray is planned.
+A model fine-tuned on photos taken on the bin's own plate is planned.
 
 ## Roadmap
 
@@ -255,7 +239,7 @@ A model fine-tuned on photos taken on the bin's own tray is planned.
 - [x] Open-vocabulary detector with bounding boxes (YOLOE)
 - [ ] Detector fine-tuned on open trash datasets plus photos from the bin
 - [x] Feedback loop that saves labelled photos from real use
-- [x] Servo driver and calibration tools (PCA9685)
+- [x] Servo plate driver and calibration tools (PCA9685)
 - [x] LCD status screen and start on boot
 - [ ] Custom dataset and fine-tuned model with a compost class
 - [ ] Load cell to detect items and log weight diverted
