@@ -116,7 +116,7 @@ The servos are powered from the separate 5–6 V supply on the PCA9685's V+ term
 
 **Tilt servo cable.** There's no slip ring, so this cable twists as the yoke turns. It can't wind up: yaw stays within −35…+95° and always unwinds back to 0. Run the cable up close to the yaw axis with a slack loop, and clip it to the base and the yoke while the yaw is at +30°, the middle of its travel, so it never twists more than 65° either way. Both servos must be in standard mode: in continuous mode the yaw would keep spinning and wrap the cable.
 
-**Before assembling**, run `python hardware/zero_servos.py` with the servos loose. It holds both at the middle of their travel while you fit the horns with the tray at HOME.
+**Homing.** `python hardware/zero_servos.py` sends both servos to 150°, the middle of their travel. The horns don't have to line up: `calibrate.py` measures where HOME really is and saves the offset. Yaw HOME can be up to 55° off the servo's middle, or up to 115° if the long side of its travel has the room.
 
 **First-time setup**, with the tray empty:
 

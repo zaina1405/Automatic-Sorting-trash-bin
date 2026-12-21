@@ -50,7 +50,8 @@ def jog(driver, channel: int, us: float, lo: float, hi: float) -> float:
     while True:
         us = max(lo, min(hi, us))
         driver.write(channel, us)
-        print(f"\r  {us:6.0f} us ", end="", flush=True)
+        servo_deg = (us - cfg.PULSE_MIN_US) / cfg.NOMINAL_US_PER_DEG
+        print(f"\r  servo at {servo_deg:5.1f} deg ({us:.0f} us)  ", end="", flush=True)
         key = read_key()
         if key in "\r\n":
             print()
@@ -62,7 +63,9 @@ def jog(driver, channel: int, us: float, lo: float, hi: float) -> float:
 
 def ask_channel(axis: str) -> int:
     while True:
-        answer = input(f"  Which PCA9685 channel is the {axis} servo plugged into (0-15)? ").strip()
+        usual = cfg.USUAL_CHANNEL[axis]
+        answer = input(f"  Which PCA9685 channel is the {axis} servo on, 0-15? "
+                       f"[Enter = {usual}]: ").strip() or str(usual)
         if answer.isdigit() and int(answer) < 16:
             return int(answer)
 
@@ -81,17 +84,19 @@ def calibrate(driver, axis: str) -> dict:
     channel = ask_channel(axis)
     start = driver.read(channel)
     if start is None:
-        input("  The servo will jump to its middle (1500 us). Hands clear, then Enter...")
+        input("  The servo will jump to its middle (150 degrees). Hands clear, then Enter...")
         start = 1500.0
     print("  Jog until the tray is exactly at HOME " +
           ("(dead level)." if axis == "tilt" else "(from the trash bin: side wall facing you,\n  open ends pointing left and right)."))
     # Never jog further than the limits: the frame has hard stops, and turning
     # the yaw too far winds up the tilt servo's cable (there's no slip ring).
-    # HOME must also leave room for the full reach either side of it.
-    reach = (max(abs(v) for v in cfg.LIMITS[axis])) * cfg.NOMINAL_US_PER_DEG
-    lo, hi = cfg.PULSE_MIN_US + reach, cfg.PULSE_MAX_US - reach
+    # HOME can be well off the servo's middle, as long as the travel each side
+    # of it still fits (check_calibration makes sure once we know which way + is).
+    near, reach = (f(abs(v) for v in cfg.LIMITS[axis]) * cfg.NOMINAL_US_PER_DEG
+                   for f in (min, max))
+    lo, hi = cfg.PULSE_MIN_US + near, cfg.PULSE_MAX_US - near
     walk(driver, channel, start, max(lo, min(hi, start)))
-    print("  (If the keys stop working before HOME, remount the horn closer to it.)")
+    print("  (If the keys stop working before HOME, the horn has to be moved.)")
     home = jog(driver, channel, start, lo, hi)
     angle = cfg.CAL_ANGLE[axis]
     print(f"  Now jog until {TARGETS[axis]}.")
