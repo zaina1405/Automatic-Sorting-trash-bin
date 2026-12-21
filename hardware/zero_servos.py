@@ -1,11 +1,11 @@
-"""Centre both servos BEFORE you bolt the gimbal together.
+"""Send both servos to 150 degrees, the middle of their 300 degree travel.
 
     python hardware/zero_servos.py
 
-Run it with the servos loose (no horn, nothing attached). Each one turns to the
-middle of its travel and holds there. Fit the horns so the tray is level and
-points at HOME, then press Enter to let go. The horn only fits on whole spline
-teeth, so it will be slightly off; hardware/calibrate.py measures the rest.
+Works with the gimbal assembled: the horns can stay on. The tray doesn't have
+to end up level or straight, because hardware/calibrate.py measures how far off
+it is and saves the offset. Empty the tray and keep your hands clear: a servo
+can't report where it is, so this first move is at full speed.
 """
 import time
 
@@ -18,22 +18,24 @@ CENTRE_US = (cfg.PULSE_MIN_US + cfg.PULSE_MAX_US) / 2
 
 def main() -> None:
     driver = PCA9685()
-    input("Servos loose, nothing attached to them? Enter to start...")
-    used = []
-    try:
-        for axis in ("yaw", "tilt"):
-            channel = ask_channel(axis)
-            used.append(channel)
+    for axis in ("tilt", "yaw"):
+        print(f"\n{axis.upper()}")
+        channel = ask_channel(axis)
+        input("  Hands clear? Enter to go to 150 degrees...")
+        ok = False
+        try:
             driver.write(channel, CENTRE_US)
             time.sleep(1.0)
-            print(f"  {axis} is centred and holding")
-        print("\nNow fit both horns with the tray level and at HOME: seen from the trash bin,\n"
-              "a side wall faces you and the open ends point left and right.")
-        input("Enter when they're on, to let go of the servos...")
-    finally:
-        for channel in used:
-            driver.write(channel, 0)    # no pulse = servo relaxes
-    print("Done. Finish assembling, then run: python hardware/calibrate.py")
+            ok = input("  Did it stop without hitting or straining on anything? [y/n]: "
+                       ).strip().lower().startswith("y")
+        finally:
+            if not ok:
+                driver.write(channel, 0)    # no pulse = servo relaxes
+        if not ok:
+            raise SystemExit(f"  Let go of the {axis} servo. At 150 degrees it runs into the "
+                             "frame, so this horn does have to be moved.")
+        print(f"  {axis} is at 150 degrees and holding")
+    print("\nBoth are holding. Next: python hardware/calibrate.py")
 
 
 if __name__ == "__main__":

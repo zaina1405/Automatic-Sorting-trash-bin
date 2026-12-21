@@ -16,6 +16,7 @@ CALIBRATION_FILE = Path(__file__).resolve().parent / "calibration.json"
 PULSE_MIN_US, PULSE_MAX_US = 500, 2500
 NOMINAL_US_PER_DEG = (PULSE_MAX_US - PULSE_MIN_US) / 300
 PWM_HZ = 50
+USUAL_CHANNEL = {"yaw": 0, "tilt": 1}   # offered as the default when calibrating
 # Angle to calibrate each axis at. Tilt can't use 90: its hard stop is 70.
 CAL_ANGLE = {"yaw": 90, "tilt": 55}
 

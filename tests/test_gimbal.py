@@ -140,3 +140,12 @@ def test_cable_never_winds_up(rig):
         assert gimbal.pos["yaw"] == 0
     yaws = [d for _, axis, d in chip.log if axis == "yaw"]
     assert min(yaws) == pytest.approx(-30) and max(yaws) == pytest.approx(90)
+
+
+def test_horn_mounted_far_off_centre():
+    """Yaw needs 95 degrees one way but only 35 the other, so a badly placed
+    horn is fine if the long side is the one with room."""
+    off = {**CAL["yaw"], "home_us": 1500 - 100 * 6.6}       # 100 degrees off
+    g.check_calibration({**CAL, "yaw": off})
+    with pytest.raises(SystemExit):
+        g.check_calibration({**CAL, "yaw": {**off, "invert": True}})
