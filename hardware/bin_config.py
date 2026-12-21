@@ -26,6 +26,8 @@ BINS = {
     "recycling": (-30, -55),    # Bin 2, at 150 degrees (camera mast)
     "landfill":  (90, -55),     # Bin 3, at 270 degrees
 }
+# The tilt servo's cable crosses the yaw axis with no slip ring, so the yaw limits
+# also cap how far it can twist. Don't widen them without re-checking the slack.
 LIMITS = {"yaw": (-35, 95), "tilt": (-65, 65)}   # every command is clamped to these
 
 # ---- motion ----

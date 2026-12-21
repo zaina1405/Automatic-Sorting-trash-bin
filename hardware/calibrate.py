@@ -63,6 +63,15 @@ def ask_channel(axis: str) -> int:
             return int(answer)
 
 
+def walk(driver, channel: int, us: float, target: float) -> None:
+    """Go to a pulse in small steps, so it doesn't snap."""
+    while abs(us - target) > driver.us_per_count:
+        us += driver.us_per_count * (1 if target > us else -1)
+        driver.write(channel, us)
+        time.sleep(0.02)
+    driver.write(channel, target)
+
+
 def calibrate(driver, axis: str) -> dict:
     print(f"\n{axis.upper()}")
     channel = ask_channel(axis)
@@ -72,20 +81,19 @@ def calibrate(driver, axis: str) -> dict:
         start = 1500.0
     print("  Jog until the tray is exactly at HOME " +
           ("(dead level)." if axis == "tilt" else "(long axis at 0 degrees)."))
-    home = jog(driver, channel, start, cfg.PULSE_MIN_US, cfg.PULSE_MAX_US)
-    angle = cfg.CAL_ANGLE[axis]
-    # don't let the keys run far past the target: the frame has hard stops
+    # Never jog further than the limits: the frame has hard stops, and turning
+    # the yaw too far winds up the tilt servo's cable (there's no slip ring).
+    # HOME must also leave room for the full reach either side of it.
     reach = (max(abs(v) for v in cfg.LIMITS[axis])) * cfg.NOMINAL_US_PER_DEG
+    lo, hi = cfg.PULSE_MIN_US + reach, cfg.PULSE_MAX_US - reach
+    walk(driver, channel, start, max(lo, min(hi, start)))
+    print("  (If the keys stop working before HOME, remount the horn closer to it.)")
+    home = jog(driver, channel, start, lo, hi)
+    angle = cfg.CAL_ANGLE[axis]
     print(f"  Now jog until {TARGETS[axis]}.")
     there = jog(driver, channel, home, max(cfg.PULSE_MIN_US, home - reach),
                 min(cfg.PULSE_MAX_US, home + reach))
-    # walk back in small steps so it doesn't snap
-    us = there
-    while abs(us - home) > driver.us_per_count:
-        us += driver.us_per_count * (1 if home > us else -1)
-        driver.write(channel, us)
-        time.sleep(0.02)
-    driver.write(channel, home)
+    walk(driver, channel, there, home)
     return {"channel": channel, "home_us": round(home, 2),
             "us_per_deg": round(abs(there - home) / angle, 4),
             "invert": there < home}

@@ -129,3 +129,14 @@ def test_bad_calibration_is_refused():
     for bad in ({"us_per_deg": 3.0}, {"home_us": 900.0}, {"channel": YAW}):
         with pytest.raises(SystemExit):
             g.check_calibration({**CAL, "tilt": {**CAL["tilt"], **bad}})
+
+
+def test_cable_never_winds_up(rig):
+    """No slip ring: yaw must stay in range and unwind after every sort."""
+    gimbal, chip, _ = rig()
+    chip.log.clear()
+    for name in list(cfg.BINS) * 20:
+        gimbal.dump(name)
+        assert gimbal.pos["yaw"] == 0
+    yaws = [d for _, axis, d in chip.log if axis == "yaw"]
+    assert min(yaws) == pytest.approx(-30) and max(yaws) == pytest.approx(90)
