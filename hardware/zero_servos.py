@@ -27,7 +27,8 @@ def main() -> None:
             driver.write(channel, CENTRE_US)
             time.sleep(1.0)
             print(f"  {axis} is centred and holding")
-        print("\nNow fit both horns with the tray level and pointing at HOME.")
+        print("\nNow fit both horns with the tray level and at HOME: seen from the trash bin,\n"
+              "a side wall faces you and the open ends point left and right.")
         input("Enter when they're on, to let go of the servos...")
     finally:
         for channel in used:

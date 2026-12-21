@@ -4,6 +4,10 @@
     python hardware/calibrate.py tilt        # redo one axis
     python hardware/calibrate.py check       # only re-check the directions
 
+Yaw HOME: stand at the trash bin and face the machine. The tray is sideways to
+you: a tall side wall faces you, one open end points right (the compost side,
+called +X) and the other points left (the recycling side).
+
 Keep the tray EMPTY. Level it by hand and point it at HOME before switching on
 the servo power, because a servo jumps to its first position at full speed.
 
@@ -22,9 +26,9 @@ from gimbal import PCA9685, Gimbal, check_calibration
 FINE, COARSE = 1, 4     # PCA9685 steps per key press: about 0.7 and 3 degrees
 KEYS = {"d": COARSE, "a": -COARSE, "c": FINE, "z": -FINE}
 TARGETS = {
-    "yaw": ("the tray has turned exactly 90 degrees: the +X end swings toward the compost "
-            "bin and past it, until the -X end points at the trash bin"),
-    "tilt": "the tray's +X end is DOWN by 55 degrees",
+    "yaw": ("the tray has turned exactly 90 degrees: the compost end swings toward the "
+            "compost bin and past it, until the other end points straight at the trash bin"),
+    "tilt": "the tray's compost end (right end, seen from the trash bin) is DOWN by 55 degrees",
 }
 
 
@@ -80,7 +84,7 @@ def calibrate(driver, axis: str) -> dict:
         input("  The servo will jump to its middle (1500 us). Hands clear, then Enter...")
         start = 1500.0
     print("  Jog until the tray is exactly at HOME " +
-          ("(dead level)." if axis == "tilt" else "(long axis at 0 degrees)."))
+          ("(dead level)." if axis == "tilt" else "(from the trash bin: side wall facing you,\n  open ends pointing left and right)."))
     # Never jog further than the limits: the frame has hard stops, and turning
     # the yaw too far winds up the tilt servo's cable (there's no slip ring).
     # HOME must also leave room for the full reach either side of it.
@@ -109,8 +113,8 @@ def check_directions() -> None:
     gimbal = Gimbal()
     cal = gimbal.cal
     for axis, move, question in (
-            ("tilt", gimbal.tilt_to, "Did the tray's +X end go DOWN?"),
-            ("yaw", gimbal.yaw_to, "Did the tray's +X end turn toward the COMPOST bin?")):
+            ("tilt", gimbal.tilt_to, "Did the compost end (right, seen from the trash bin) go DOWN?"),
+            ("yaw", gimbal.yaw_to, "Did that same end turn TOWARD the compost bin?")):
         input(f"\n{axis} will move +10 degrees and back. Enter...")
         move(10)
         gimbal.wait(1.0)
