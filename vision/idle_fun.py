@@ -1,7 +1,7 @@
 """Easter eggs for when the bin is idle.
 
 - Fun facts: the LCD switches between the smiley and a rotating fact.
-- Idle dance: after a few minutes with nothing to sort, the plate dances once.
+- Idle dance: after a few minutes with nothing to sort, the tray dances once.
 - QR dance: show the camera a QR code that says DANCE_CODE and it dances.
 
 Every fact has its source next to it. Keep it that way if you add more: a
