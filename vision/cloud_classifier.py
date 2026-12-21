@@ -53,12 +53,10 @@ OBJECTS = {
     "sticky note": "recycling",
     "envelope or mail": "recycling",
     "newspaper or magazine": "recycling",
-    "paper bag": "recycling",
     "cardboard box or piece": "recycling",
     "paper coffee cup": "recycling",
     "drink carton or juice box": "recycling",
     "plastic food tub or clamshell": "recycling",
-    "plastic shopping bag": "recycling",
     "aluminum foil": "recycling",
     "fruit or vegetable scraps": "organics",
     "food leftovers": "organics",
@@ -76,17 +74,23 @@ OBJECTS = {
     "phone or electronics": "landfill",
     "battery": "landfill",
     "clothing or fabric": "landfill",
+    # suspicious: we can't see what's inside, so never risk a clean bin on it
+    "paper bag": "landfill",
+    "plastic shopping bag": "landfill",
+    "tied or filled bag": "landfill",
+    "item wrapped in something else": "landfill",
+    "closed container with unknown contents": "landfill",
     "something else": None,          # fall back to the bin question
 }
-OBJECT_INSTRUCTIONS = "What is the item on the plate? Pick the closest match."
+OBJECT_INSTRUCTIONS = "What is the item on the tray? Pick the closest match."
 
 # Used when the object is "something else" or the cloud isn't sure what it is.
 CHOICES = [
     {"value": "recycling",
      "description": "Blue Bin: paper of any kind (sheets, crumpled or torn paper, "
-                    "sticky notes, envelopes, paper bags, newspaper), cardboard and "
+                    "sticky notes, envelopes, newspaper), cardboard and "
                     "boxes, metal and aluminum cans, foil, plastic bottles, jugs, tubs "
-                    "and clamshells, plastic shopping bags, glass bottles and jars, "
+                    "and clamshells, glass bottles and jars, "
                     "paper coffee cups, cartons. Light wear or wrinkles are fine."},
     {"value": "organics",
      "description": "Green Bin: food scraps, used tissues, paper towels and napkins, "
@@ -94,14 +98,15 @@ CHOICES = [
     {"value": "landfill",
      "description": "Garbage: chip bags and candy wrappers, plastic cutlery and straws, "
                     "pens, styrofoam, receipts (thermal paper), electronics, and "
-                    "containers caked with food or grease."},
+                    "containers caked with food or grease. Also any bag, any wrapped "
+                    "item, and any closed container whose contents you can't see."},
 ]
-# catches the local model "seeing" an item on an empty plate
-ITEM_CHECK = ("Is there any physical object resting on the plate (food, fruit, packaging, "
+# catches the local model "seeing" an item on an empty tray
+ITEM_CHECK = ("Is there any physical object resting on the tray (food, fruit, packaging, "
               "a cup, paper, anything at all), whether or not it looks like trash? "
-              "Answer false only for an empty plate, a shadow, a reflection, or background.")
-INSTRUCTIONS = ("Someone has put one item on a sorting plate. The first image is a "
-                "close-up of it, the second shows the whole plate. Which bin does it "
+              "Answer false only for an empty tray, a shadow, a reflection, or background.")
+INSTRUCTIONS = ("Someone has put one item on a sorting tray. The first image is a "
+                "close-up of it, the second shows the whole tray. Which bin does it "
                 "belong in? Decide by what the item is made of: obviously recyclable "
                 "things go in recycling, food and soiled paper in organics, and "
                 "landfill is only for things that are clearly garbage or that you "
@@ -135,11 +140,11 @@ class CloudClassifier:
         Returns {"bin", "bin_conf", "object", "object_conf", "material",
         "material_conf", "item_prob"}
         (material is None when not asked or refused; item_prob is the chance
-        that there is really an item on the plate), or None if the call failed."""
-        parts = [{"type": "input_text", "text": "Close-up of the item on the plate:"},
+        that there is really an item on the tray), or None if the call failed."""
+        parts = [{"type": "input_text", "text": "Close-up of the item on the tray:"},
                  {"type": "input_image", "image_url": data_url(image), "detail": "high"}]
         if whole is not None:
-            parts += [{"type": "input_text", "text": "The whole plate:"},
+            parts += [{"type": "input_text", "text": "The whole tray:"},
                       {"type": "input_image", "image_url": data_url(whole), "detail": "low"}]
         try:
             decision = self.client.decisions.create(
@@ -191,7 +196,7 @@ def questions(classes) -> list:
             hint = MATERIAL_HINTS.get(name.lower())
             choices.append({"value": name, **({"description": hint} if hint else {})})
         qs.append({"type": "choice", "name": "material", "choices": choices,
-                   "instructions": "Which category best describes the main item on the plate?"})
+                   "instructions": "Which category best describes the main item on the tray?"})
     return qs
 
 

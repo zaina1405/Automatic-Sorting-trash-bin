@@ -1,0 +1,152 @@
+"""Runs the real motion code against a fake PCA9685. No hardware needed.
+
+    python -m pytest tests
+"""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware"))
+import bin_config as cfg
+import gimbal as g
+
+YAW, TILT = 4, 7
+CAL = {"yaw": {"home_us": 1480.0, "us_per_deg": 6.6, "invert": False},
+       "tilt": {"home_us": 1530.0, "us_per_deg": 6.7, "invert": True}}
+
+
+class FakeChip:
+    """Records (time, axis, degrees) for every pulse sent."""
+    us_per_count = 20000 / 4096
+
+    def __init__(self, clock, start=None):
+        self.clock, self.us, self.log = clock, dict(start or {}), []
+
+    def write(self, channel, us):
+        assert cfg.PULSE_MIN_US <= us <= cfg.PULSE_MAX_US
+        axis = {YAW: "yaw", TILT: "tilt"}[channel]
+        self.us[channel] = us
+        self.log.append((self.clock[0], axis, g.to_deg(CAL[axis], us)))
+
+    def read(self, channel):
+        return self.us.get(channel)
+
+
+@pytest.fixture
+def rig(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(cfg, "YAW_CHANNEL", YAW)
+    monkeypatch.setattr(cfg, "TILT_CHANNEL", TILT)
+    monkeypatch.setattr(g, "load_calibration", lambda: CAL)
+    monkeypatch.setattr(g.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    def make(start=None, **kw):
+        chip = FakeChip(clock, start)
+        return g.Gimbal(driver=chip, **kw), chip, clock
+    return make
+
+
+def replay(log, yaw=0.0, tilt=0.0):
+    """Every pose the machine passed through."""
+    for t, axis, deg in log:
+        if axis == "yaw":
+            assert abs(tilt) < 1e-6, "yawed while tilted"
+            yaw = deg
+        else:
+            tilt = deg
+        yield t, yaw, tilt
+
+
+@pytest.mark.parametrize("name,yaw,tilt", [
+    ("organics", 30, 55), ("recycling", -30, -55), ("landfill", 90, -55), ("???", 90, -55)])
+@pytest.mark.parametrize("shake", [False, True])
+def test_dump_reaches_the_bin_and_comes_home(rig, name, yaw, tilt, shake):
+    gimbal, chip, _ = rig()
+    chip.log.clear()
+    gimbal.dump(name, shake=shake)
+    poses = list(replay(chip.log))
+    far = max(poses, key=lambda p: abs(p[2]))
+    assert far[1] == pytest.approx(yaw)
+    assert far[2] == pytest.approx(tilt + (5 if tilt > 0 else -5) * shake)
+    assert poses[-1][1:] == pytest.approx((0, 0))
+    assert chip.us == {YAW: CAL["yaw"]["home_us"], TILT: CAL["tilt"]["home_us"]}
+
+
+def test_nothing_snaps(rig):
+    gimbal, chip, _ = rig()
+    chip.log.clear()
+    gimbal.dump("landfill", shake=True)
+    last = {"yaw": 0.0, "tilt": 0.0}
+    for _, axis, deg in chip.log:
+        # fastest allowed: 1.5x the average speed, over one 20 ms step
+        assert abs(deg - last[axis]) <= {"yaw": 1.9, "tilt": 3.4}[axis]
+        last[axis] = deg
+
+
+def test_timing(rig):
+    gimbal, chip, clock = rig()
+    t0 = clock[0]
+    gimbal.yaw_to(90)
+    assert clock[0] - t0 == pytest.approx(1.5)
+    t0 = clock[0]
+    gimbal.tilt_to(55)
+    assert clock[0] - t0 == pytest.approx(0.5)
+
+
+def test_clamped(rig):
+    gimbal, chip, _ = rig(tilt=90)
+    gimbal.yaw_to(400)
+    assert gimbal.pos["yaw"] == 95
+    gimbal.yaw_to(-400)
+    assert gimbal.pos["yaw"] == -35
+    gimbal.dump("organics", shake=True)
+    assert max(d for _, a, d in chip.log if a == "tilt") == pytest.approx(65)
+    with pytest.raises(ValueError):
+        gimbal.tilt_to(float("nan"))
+
+
+def test_no_yaw_while_tilted(rig):
+    gimbal, _, _ = rig()
+    gimbal.tilt_to(10)
+    with pytest.raises(RuntimeError):
+        gimbal.yaw_to(5)
+
+
+def test_restart_after_a_crash_mid_dump(rig):
+    """The chip still holds the old pulses: level first, slowly, then turn back."""
+    start = {YAW: g.to_us(CAL["yaw"], 90), TILT: g.to_us(CAL["tilt"], -55)}
+    _, chip, _ = rig(start)
+    poses = list(replay(chip.log, 90, -55))
+    assert poses[0][2] < -50 and poses[-1][1:] == pytest.approx((0, 0))
+
+
+def test_dance_is_legal(rig):
+    gimbal, chip, _ = rig()
+    chip.log.clear()
+    gimbal.dance()
+    assert list(replay(chip.log))[-1][1:] == pytest.approx((0, 0))
+
+
+def test_bad_calibration_is_refused():
+    for bad in ({"us_per_deg": 3.0}, {"home_us": 900.0}):
+        with pytest.raises(SystemExit):
+            g.check_calibration({**CAL, "tilt": {**CAL["tilt"], **bad}})
+
+
+def test_needs_channels(monkeypatch):
+    monkeypatch.setattr(cfg, "YAW_CHANNEL", None)
+    with pytest.raises(SystemExit):
+        g.Gimbal(driver=object())
+
+
+def test_weight_check(rig, monkeypatch):
+    from weight import WeightCheck
+    gimbal, _, _ = rig()
+    gimbal.cal = {**CAL, "baseline_ma": 100}
+    sensor = type("S", (), {"current": -180.0})()
+    check = WeightCheck(gimbal, sensor)
+    assert not check.suspicious("PAPER")            # no limit set yet
+    monkeypatch.setitem(cfg.MAX_EXTRA_MA, "paper", 50)
+    assert check.suspicious("PAPER")
+    assert gimbal.pos["tilt"] == 0
