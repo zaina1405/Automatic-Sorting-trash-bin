@@ -17,6 +17,9 @@ PULSE_MIN_US, PULSE_MAX_US = 500, 2500
 NOMINAL_US_PER_DEG = (PULSE_MAX_US - PULSE_MIN_US) / 300
 PWM_HZ = 50
 USUAL_CHANNEL = {"yaw": 0, "tilt": 1}   # offered as the default when calibrating
+# Where HOME was found on the assembled gimbal (us), for "calibrate.py quick".
+# Measure again with a full calibration if a horn ever comes off.
+QUICK_HOME_US = {"yaw": 1498, "tilt": 1559}
 # Angle to calibrate each axis at. Tilt can't use 90: its hard stop is 70.
 CAL_ANGLE = {"yaw": 90, "tilt": 55}
 

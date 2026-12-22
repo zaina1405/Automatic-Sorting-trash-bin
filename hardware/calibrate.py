@@ -1,6 +1,7 @@
 """Measure the two servos and save the result to hardware/calibration.json.
 
     python hardware/calibrate.py             # both axes, then check directions
+    python hardware/calibrate.py quick       # known HOME, just two yes/no questions
     python hardware/calibrate.py tilt        # redo one axis
     python hardware/calibrate.py check       # only re-check the directions
 
@@ -120,30 +121,35 @@ def check_directions() -> None:
     """Small moves that prove which way + goes on each axis."""
     gimbal = Gimbal()
     cal = gimbal.cal
+    print("\nStand where the two front bins meet: trash on your left, compost on your right.")
     for axis, move, question in (
-            ("tilt", gimbal.tilt_to, "Did the compost end (right, seen from the trash bin) go DOWN?"),
-            ("yaw", gimbal.yaw_to, "Did that same end turn TOWARD the compost bin?")):
-        input(f"\n{axis} will move +10 degrees and back. Enter...")
-        move(10)
-        gimbal.wait(1.0)
-        move(0)
-        answer = input(f"{question} [y/n]: ").strip().lower()
-        if answer.startswith("n"):
-            cal[axis]["invert"] = not cal[axis]["invert"]
-            check_calibration(cal)
-            save(cal)
-            print(f"flipped {axis}. Run 'python hardware/calibrate.py check' again to confirm.")
-        elif answer.startswith("y"):
-            print(f"{axis} direction is right")
-        else:
-            print(f"no answer: {axis} left as it was, so check it again")
+            ("tilt", gimbal.tilt_to, "Did the open end nearest YOU go DOWN?"),
+            ("yaw", gimbal.yaw_to, "Did the open end nearest YOU swing to your RIGHT?")):
+        while True:
+            input(f"\n{axis} will move a little and come back. Watch it, then press Enter...")
+            move(10)
+            gimbal.wait(1.0)
+            move(0)
+            answer = input(f"{question} [y/n, or Enter to see it again]: ").strip().lower()
+            if answer.startswith("y"):
+                print(f"{axis} is right")
+                break
+            if answer.startswith("n"):
+                cal[axis]["invert"] = not cal[axis]["invert"]
+                check_calibration(cal)
+                save(cal)
+                print(f"flipped {axis}. Once more to confirm:")
 
 
 def main() -> None:
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
-    if what not in ("all", "yaw", "tilt", "check"):
+    if what not in ("all", "quick", "yaw", "tilt", "check"):
         raise SystemExit(__doc__)
-    if what != "check":
+    if what == "quick":
+        save({axis: {"channel": cfg.USUAL_CHANNEL[axis], "home_us": cfg.QUICK_HOME_US[axis],
+                     "us_per_deg": cfg.NOMINAL_US_PER_DEG, "invert": False}
+              for axis in ("yaw", "tilt")})
+    elif what != "check":
         driver = PCA9685()
         try:
             cal = json.loads(cfg.CALIBRATION_FILE.read_text())
