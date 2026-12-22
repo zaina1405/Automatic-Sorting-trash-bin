@@ -3,6 +3,7 @@
     python hardware/calibrate.py             # both axes, then check directions
     python hardware/calibrate.py quick       # known HOME, just two yes/no questions
     python hardware/calibrate.py tilt        # redo one axis
+    python hardware/calibrate.py steep       # find how far each bin's dump can tilt
     python hardware/calibrate.py check       # only re-check the directions
 
 Yaw HOME: stand at the trash bin and face the machine. The tray is sideways to
@@ -141,10 +142,50 @@ def check_directions() -> None:
                 print(f"flipped {axis}. Once more to confirm:")
 
 
+def steep() -> None:
+    """At each bin, creep past the normal tilt until just before it touches."""
+    gimbal = Gimbal()
+    room = min(cfg.PULSE_MAX_US - gimbal.cal["tilt"]["home_us"],
+               gimbal.cal["tilt"]["home_us"] - cfg.PULSE_MIN_US)
+    top = min(cfg.STEEPEST + cfg.STEEP_MARGIN, room / gimbal.cal["tilt"]["us_per_deg"])
+    found = {}
+    try:
+        for name, (yaw, tilt) in cfg.BINS.items():
+            normal = cfg.LIMITS["tilt"][1]
+            input(f"\n{name}: tray EMPTY, bins in place? Enter to tip it to {normal}...")
+            gimbal.yaw_to(yaw)
+            sign = 1 if tilt > 0 else -1
+            deg = normal
+            gimbal.tilt_to(sign * deg)
+            gimbal.allow_tilt(top)
+            print("  d = 3 steeper, c = 1 steeper, z = 1 back, a = 3 back, q = quit\n"
+                  "  Stop just BEFORE the tray touches a bin or the frame, then press Enter.")
+            while True:
+                print(f"\r  tilt {deg:3.0f} deg ", end="", flush=True)
+                key = read_key()
+                if key in "\r\n":
+                    break
+                if key == "q":
+                    raise SystemExit("\nnot saved")
+                deg = max(0, min(top, deg + {"d": 3, "c": 1, "z": -1, "a": -3}.get(key, 0)))
+                gimbal.tilt_to(sign * deg)
+            found[name] = round(deg - cfg.STEEP_MARGIN)
+            print(f"\n  {name} will dump at {found[name]} degrees")
+            gimbal.home()
+    finally:
+        gimbal.home()
+    gimbal.cal["steep"] = found
+    save(gimbal.cal)
+    print("Next: python hardware/gimbal.py --test")
+
+
 def main() -> None:
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
-    if what not in ("all", "quick", "yaw", "tilt", "check"):
+    if what not in ("all", "quick", "yaw", "tilt", "check", "steep"):
         raise SystemExit(__doc__)
+    if what == "steep":
+        steep()
+        return
     if what == "quick":
         save({axis: {"channel": cfg.USUAL_CHANNEL[axis], "home_us": cfg.QUICK_HOME_US[axis],
                      "us_per_deg": cfg.NOMINAL_US_PER_DEG, "invert": False}
@@ -158,6 +199,7 @@ def main() -> None:
         for axis in (("tilt", "yaw") if what == "all" else (what,)):
             while True:
                 cal[axis] = calibrate(driver, axis)
+                cal.pop("steep", None)      # measured from the old HOME
                 try:
                     check_axis(axis, cal[axis])
                     break

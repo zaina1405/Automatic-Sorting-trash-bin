@@ -125,6 +125,8 @@ The servos are powered from the separate 5–6 V supply on the PCA9685's V+ term
 3. It then moves each axis +10° and asks if it went the right way: +tilt lowers the tray's +X end, +yaw turns the +X end toward the compost bin. Answer `n` and it flips that axis's invert flag and asks again.
 4. `python hardware/gimbal.py --test` dumps into each bin and comes home, waiting for Enter before each.
 
+If items stick, `python hardware/calibrate.py steep` lets you creep each bin's dump past 65° and stop just before anything touches. It saves 5° less than that, up to 95°.
+
 `python hardware/gimbal.py --dry-run` prints the moves without hardware, and `python -m pytest tests` checks the motion rules.
 
 ### Cloud second opinion (optional)

@@ -159,3 +159,14 @@ def test_dump_stops_dead_then_jerks(rig):
     hits = [i for i in range(1, len(tilts))
             if tilts[i] == pytest.approx(65) and tilts[i] - tilts[i - 1] > 4]
     assert len(hits) == 1 + cfg.JERK_TIMES      # still at full speed on arrival
+
+
+def test_steeper_only_where_it_was_measured(rig, monkeypatch):
+    monkeypatch.setattr(g, "load_calibration", lambda: {**CAL, "steep": {"organics": 90}})
+    gimbal, chip, _ = rig()
+    for name, most in (("organics", 90), ("recycling", 65), ("landfill", 65)):
+        chip.log.clear()
+        gimbal.dump(name)
+        assert max(abs(d) for _, axis, d in chip.log if axis == "tilt") == pytest.approx(most)
+    gimbal.tilt_to(500)
+    assert gimbal.pos["tilt"] == 90
