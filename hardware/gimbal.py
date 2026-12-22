@@ -43,21 +43,27 @@ class PCA9685:
         return count * self.us_per_count if count else None
 
 
-def check_calibration(cal: dict) -> None:
+def check_axis(axis: str, axis_cal: dict) -> None:
     """Refuse numbers that can't be right, rather than drive into a hard stop."""
+    # 7% keeps the 65 degree tilt limit under the 70 degree hard stop
+    ratio = axis_cal["us_per_deg"] / cfg.NOMINAL_US_PER_DEG
+    if not 0.93 < ratio < 1.07:
+        angle = cfg.CAL_ANGLE[axis]
+        raise SystemExit(f"{axis}: the servo turned {ratio * angle:.0f} degrees between your two "
+                         f"positions, but it should be about {angle}. Calibrate {axis} again.")
+    for deg in cfg.LIMITS[axis]:
+        us = to_us(axis_cal, deg)
+        if not cfg.PULSE_MIN_US <= us <= cfg.PULSE_MAX_US:
+            raise SystemExit(f"{axis}: {deg} deg needs a {us:.0f} us pulse, outside the servo's "
+                             "range. Move the horn so HOME is nearer 1500 us, then "
+                             "calibrate again.")
+
+
+def check_calibration(cal: dict) -> None:
     if cal["yaw"]["channel"] == cal["tilt"]["channel"]:
         raise SystemExit("yaw and tilt are on the same channel. Calibrate again.")
-    for axis, (lo, hi) in cfg.LIMITS.items():
-        ratio = cal[axis]["us_per_deg"] / cfg.NOMINAL_US_PER_DEG
-        if not 0.8 < ratio < 1.2:
-            raise SystemExit(f"{axis}: {cal[axis]['us_per_deg']:.2f} us/deg is far from the "
-                             f"servo's {cfg.NOMINAL_US_PER_DEG:.2f}. Calibrate {axis} again.")
-        for deg in (lo, hi):
-            us = to_us(cal[axis], deg)
-            if not cfg.PULSE_MIN_US <= us <= cfg.PULSE_MAX_US:
-                raise SystemExit(f"{axis}: {deg} deg needs a {us:.0f} us pulse, outside the servo's "
-                                 "range. Remount the horn so HOME is nearer 1500 us, then "
-                                 "calibrate again.")
+    for axis in cfg.LIMITS:
+        check_axis(axis, cal[axis])
 
 
 def to_us(axis_cal: dict, deg: float) -> float:

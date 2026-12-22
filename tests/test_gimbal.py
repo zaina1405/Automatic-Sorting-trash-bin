@@ -126,7 +126,7 @@ def test_dance_is_legal(rig):
 
 
 def test_bad_calibration_is_refused():
-    for bad in ({"us_per_deg": 3.0}, {"home_us": 900.0}, {"channel": YAW}):
+    for bad in ({"us_per_deg": 3.0}, {"us_per_deg": 433 / 55}, {"home_us": 900.0}, {"channel": YAW}):
         with pytest.raises(SystemExit):
             g.check_calibration({**CAL, "tilt": {**CAL["tilt"], **bad}})
 

@@ -21,7 +21,7 @@ import sys
 import time
 
 import bin_config as cfg
-from gimbal import PCA9685, Gimbal, check_calibration
+from gimbal import PCA9685, Gimbal, check_axis, check_calibration
 
 FINE, COARSE = 1, 4     # PCA9685 steps per key press: about 0.7 and 3 degrees
 KEYS = {"d": COARSE, "a": -COARSE, "c": FINE, "z": -FINE}
@@ -99,7 +99,10 @@ def calibrate(driver, axis: str) -> dict:
     print("  (If the keys stop working before HOME, the horn has to be moved.)")
     home = jog(driver, channel, start, lo, hi)
     angle = cfg.CAL_ANGLE[axis]
-    print(f"  Now jog until {TARGETS[axis]}.")
+    here = (home - cfg.PULSE_MIN_US) / cfg.NOMINAL_US_PER_DEG
+    print(f"  Now MOVE it until {TARGETS[axis]}.")
+    print(f"  The number should end up near {here + angle:.0f} or {here - angle:.0f}, "
+          "depending on which way the servo turns.")
     there = jog(driver, channel, home, max(cfg.PULSE_MIN_US, home - reach),
                 min(cfg.PULSE_MAX_US, home + reach))
     walk(driver, channel, there, home)
@@ -147,7 +150,13 @@ def main() -> None:
         except (OSError, ValueError):
             cal = {}
         for axis in (("tilt", "yaw") if what == "all" else (what,)):
-            cal[axis] = calibrate(driver, axis)
+            while True:
+                cal[axis] = calibrate(driver, axis)
+                try:
+                    check_axis(axis, cal[axis])
+                    break
+                except SystemExit as problem:   # redo just this one
+                    print(f"\n  {problem}")
         if not {"yaw", "tilt"} <= cal.keys():
             save(cal)
             raise SystemExit("now calibrate the other axis")
