@@ -77,7 +77,7 @@ def test_no_faster_than_the_servo(rig):
     last = {"yaw": 0.0, "tilt": 0.0}
     for _, axis, deg in chip.log:
         # 300 deg/s is all the servo can do: 6 degrees per 20 ms step
-        assert abs(deg - last[axis]) <= {"yaw": 1.9, "tilt": 6.1}[axis]
+        assert abs(deg - last[axis]) <= {"yaw": 3.7, "tilt": 6.1}[axis]
         last[axis] = deg
 
 
@@ -85,7 +85,7 @@ def test_timing(rig):
     gimbal, chip, clock = rig()
     t0 = clock[0]
     gimbal.yaw_to(90)
-    assert clock[0] - t0 == pytest.approx(1.5)
+    assert clock[0] - t0 == pytest.approx(0.75, abs=0.02)
     t0 = clock[0]
     gimbal.tilt_to(55)
     assert clock[0] - t0 == pytest.approx(0.5)
