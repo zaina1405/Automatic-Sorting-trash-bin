@@ -101,7 +101,7 @@ def fling(t: float) -> float:
 class Gimbal:
     def __init__(self, dry_run: bool = False, tilt: float | None = None, driver=None):
         self.dry_run = dry_run
-        self.tilt = tilt               # overrides the dump angle in BINS if given
+        self.tilt = tilt               # dump shallower than BINS says, if given
         self.pos = {"yaw": None, "tilt": None}
         if dry_run:
             print("[dry run] servos off, printing moves only")
@@ -177,7 +177,7 @@ class Gimbal:
     def dump(self, bin_name: str) -> None:
         yaw, tilt = cfg.BINS.get(bin_name, cfg.BINS["landfill"])
         if self.tilt is not None:
-            tilt = math.copysign(self.tilt, tilt)
+            tilt = math.copysign(min(self.tilt, abs(tilt)), tilt)   # never steeper than BINS
         self.tilt_to(0)
         self.yaw_to(yaw)
         self.wait(cfg.YAW_SETTLE_S)

@@ -480,7 +480,7 @@ def main() -> None:
     ap.add_argument("--servo", action="store_true",
                     help="tilt the plate into the chosen bin (needs the PCA9685 and hardware/calibrate.py)")
     ap.add_argument("--tilt", type=float, default=None,
-                    help="tray tilt in degrees when dumping (default and max 80)")
+                    help="tray tilt in degrees when dumping (to dump shallower than bin_config.py)")
     ap.add_argument("--auto", action="store_true",
                     help="sort automatically when an item settles on the plate")
     ap.add_argument("--trigger", choices=["detect", "motion", "hybrid"], default=None,
