@@ -46,7 +46,7 @@ class PCA9685:
 
 def check_axis(axis: str, axis_cal: dict) -> None:
     """Refuse numbers that can't be right, rather than drive into a hard stop."""
-    # 7% keeps the 65 degree tilt limit under the 70 degree hard stop
+    # a wrong scale here would make every dump steeper or shallower than asked
     ratio = axis_cal["us_per_deg"] / cfg.NOMINAL_US_PER_DEG
     if not 0.93 < ratio < 1.07:
         angle = cfg.CAL_ANGLE[axis]
@@ -103,14 +103,11 @@ class Gimbal:
         self.dry_run = dry_run
         self.tilt = tilt               # overrides the dump angle in BINS if given
         self.pos = {"yaw": None, "tilt": None}
-        self.limits = dict(cfg.LIMITS)
-        self.cal = {}
         if dry_run:
             print("[dry run] servos off, printing moves only")
             self.pos = {"yaw": 0.0, "tilt": 0.0}
             return
         self.cal = load_calibration()
-        self.allow_tilt(max(self.cal.get("steep", {}).values(), default=0))
         self.driver = driver or PCA9685()
         for axis in self.pos:
             us = self.driver.read(self.cal[axis]["channel"])
@@ -118,15 +115,10 @@ class Gimbal:
                 self.pos[axis] = to_deg(self.cal[axis], us)
         self.home()
 
-    def allow_tilt(self, deg: float) -> None:
-        """Raise the tilt limit to `deg`, if that's more than the normal limit."""
-        deg = min(max(deg, cfg.LIMITS["tilt"][1]), cfg.STEEPEST + cfg.STEEP_MARGIN)
-        self.limits["tilt"] = (-deg, deg)
-
     # ---- single-axis moves ----
 
     def _write(self, axis: str, deg: float) -> None:
-        lo, hi = self.limits[axis]
+        lo, hi = cfg.LIMITS[axis]
         deg = max(lo, min(hi, deg))
         self.driver.write(self.cal[axis]["channel"], to_us(self.cal[axis], deg))
         self.pos[axis] = deg
@@ -134,7 +126,7 @@ class Gimbal:
     def _move(self, axis: str, target: float, speed: float, curve=ease) -> None:
         if not math.isfinite(target):
             raise ValueError(f"bad {axis} angle: {target}")
-        lo, hi = self.limits[axis]
+        lo, hi = cfg.LIMITS[axis]
         target = max(lo, min(hi, target))
         start = self.pos[axis]
         if self.dry_run:
@@ -183,13 +175,9 @@ class Gimbal:
         self.wait(cfg.HOME_SETTLE_S)
 
     def dump(self, bin_name: str) -> None:
-        if bin_name not in cfg.BINS:
-            bin_name = "landfill"
-        yaw, tilt = cfg.BINS[bin_name]
-        steepest = self.cal.get("steep", {}).get(bin_name)      # measured for this bin
-        size = self.tilt if self.tilt is not None else steepest or abs(tilt)
-        size = min(size, steepest or cfg.LIMITS["tilt"][1])
-        tilt = math.copysign(size, tilt)
+        yaw, tilt = cfg.BINS.get(bin_name, cfg.BINS["landfill"])
+        if self.tilt is not None:
+            tilt = math.copysign(self.tilt, tilt)
         self.tilt_to(0)
         self.yaw_to(yaw)
         self.wait(cfg.YAW_SETTLE_S)

@@ -20,23 +20,19 @@ USUAL_CHANNEL = {"yaw": 0, "tilt": 1}   # offered as the default when calibratin
 # Where HOME was found on the assembled gimbal (us), for "calibrate.py quick".
 # Measure again with a full calibration if a horn ever comes off.
 QUICK_HOME_US = {"yaw": 1498, "tilt": 1559}
-# Angle to calibrate each axis at. Tilt can't use 90: its hard stop is 70.
+# Angle to calibrate each axis at.
 CAL_ANGLE = {"yaw": 90, "tilt": 55}
 
 # ---- where each bin is: (yaw, tilt) ----
 # organics = compost bin, landfill = trash bin (names the vision code uses)
 BINS = {
-    "organics":  (30, 65),      # Bin 1, at 30 degrees
-    "recycling": (-30, -65),    # Bin 2, at 150 degrees (camera mast)
-    "landfill":  (90, -65),     # Bin 3, at 270 degrees
+    "organics":  (30, 80),      # Bin 1, at 30 degrees
+    "recycling": (-30, -80),    # Bin 2, at 150 degrees (camera mast)
+    "landfill":  (90, -80),     # Bin 3, at 270 degrees
 }
 # The tilt servo's cable crosses the yaw axis with no slip ring, so the yaw limits
 # also cap how far it can twist. Don't widen them without re-checking the slack.
-LIMITS = {"yaw": (-35, 95), "tilt": (-65, 65)}   # every command is clamped to these
-# "calibrate.py steep" can raise the tilt for each bin, after you've watched it
-# get there without touching anything. It never goes past STEEPEST.
-STEEPEST = 95
-STEEP_MARGIN = 5          # stay this far short of where it touched: fast stops overshoot
+LIMITS = {"yaw": (-35, 95), "tilt": (-80, 80)}   # every command is clamped to these
 
 # ---- motion ----
 YAW_DEG_PER_S = 120       # average speed; the eased peak is 1.5x this
