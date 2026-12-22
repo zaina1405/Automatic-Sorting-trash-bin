@@ -28,11 +28,11 @@ CAL_ANGLE = {"yaw": 90, "tilt": 55}
 BINS = {
     "recycling": (30, 80),      # front right, at 30 degrees
     "organics":  (-30, -65),    # back, by the camera mast: the tray touches at 70 here
-    "landfill":  (90, -80),     # front left, at 270 degrees
+    "landfill":  (-90, 80),     # front left, at 270 degrees, off the same end as recycling
 }
 # The tilt servo's cable crosses the yaw axis with no slip ring, so the yaw limits
 # also cap how far it can twist. Don't widen them without re-checking the slack.
-LIMITS = {"yaw": (-35, 95), "tilt": (-80, 80)}   # every command is clamped to these
+LIMITS = {"yaw": (-95, 35), "tilt": (-80, 80)}   # every command is clamped to these
 
 # ---- motion ----
 YAW_DEG_PER_S = 120       # average speed; the eased peak is 1.5x this

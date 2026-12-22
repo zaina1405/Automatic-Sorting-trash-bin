@@ -57,7 +57,7 @@ def replay(log, yaw=0.0, tilt=0.0):
 
 
 @pytest.mark.parametrize("name,yaw,tilt", [
-    ("recycling", 30, 80), ("organics", -30, -65), ("landfill", 90, -80), ("???", 90, -80)])
+    ("recycling", 30, 80), ("organics", -30, -65), ("landfill", -90, 80), ("???", -90, 80)])
 def test_dump_reaches_the_bin_and_comes_home(rig, name, yaw, tilt):
     gimbal, chip, _ = rig()
     chip.log.clear()
@@ -84,7 +84,7 @@ def test_no_faster_than_the_servo(rig):
 def test_timing(rig):
     gimbal, chip, clock = rig()
     t0 = clock[0]
-    gimbal.yaw_to(90)
+    gimbal.yaw_to(-90)
     assert clock[0] - t0 == pytest.approx(0.75, abs=0.02)
     t0 = clock[0]
     gimbal.tilt_to(55)
@@ -94,9 +94,9 @@ def test_timing(rig):
 def test_clamped(rig):
     gimbal, chip, _ = rig(tilt=90)
     gimbal.yaw_to(400)
-    assert gimbal.pos["yaw"] == 95
+    assert gimbal.pos["yaw"] == 35
     gimbal.yaw_to(-400)
-    assert gimbal.pos["yaw"] == -35
+    assert gimbal.pos["yaw"] == -95
     gimbal.dump("recycling")
     assert max(d for _, a, d in chip.log if a == "tilt") == pytest.approx(80)
     with pytest.raises(ValueError):
@@ -115,6 +115,8 @@ def test_restart_after_a_crash_mid_dump(rig):
     start = {YAW: g.to_us(CAL["yaw"], 90), TILT: g.to_us(CAL["tilt"], -55)}
     _, chip, _ = rig(start)
     poses = list(replay(chip.log, 90, -55))
+    yaws = [90] + [p[1] for p in poses]     # 90 is outside the limits now: still no jump
+    assert max(abs(a - b) for a, b in zip(yaws, yaws[1:])) < 4
     assert poses[0][2] < -50 and poses[-1][1:] == pytest.approx((0, 0))
 
 
@@ -139,13 +141,13 @@ def test_cable_never_winds_up(rig):
         gimbal.dump(name)
         assert gimbal.pos["yaw"] == 0
     yaws = [d for _, axis, d in chip.log if axis == "yaw"]
-    assert min(yaws) == pytest.approx(-30) and max(yaws) == pytest.approx(90)
+    assert min(yaws) == pytest.approx(-90) and max(yaws) == pytest.approx(30)
 
 
 def test_horn_mounted_far_off_centre():
-    """Yaw needs 95 degrees one way but only 35 the other, so a badly placed
+    """Yaw needs 35 degrees one way and 95 the other, so a badly placed
     horn is fine if the long side is the one with room."""
-    off = {**CAL["yaw"], "home_us": 1500 - 100 * 6.6}       # 100 degrees off
+    off = {**CAL["yaw"], "home_us": 1500 + 100 * 6.6}       # 100 degrees off
     g.check_calibration({**CAL, "yaw": off})
     with pytest.raises(SystemExit):
         g.check_calibration({**CAL, "yaw": {**off, "invert": True}})

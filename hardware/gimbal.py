@@ -118,8 +118,6 @@ class Gimbal:
     # ---- single-axis moves ----
 
     def _write(self, axis: str, deg: float) -> None:
-        lo, hi = cfg.LIMITS[axis]
-        deg = max(lo, min(hi, deg))
         self.driver.write(self.cal[axis]["channel"], to_us(self.cal[axis], deg))
         self.pos[axis] = deg
 
