@@ -31,13 +31,14 @@ CAL_ANGLE = {"yaw": 60, "tilt": 55}
 # organics = compost bin, landfill = trash bin (names the vision code uses)
 BINS = {
     "recycling": (60, 80),      # front right
-    "landfill":  (-60, 80),     # front left
+    "landfill":  (115, -80),    # front left, off the far end: the yaw stops 45 degrees
+                                # left of HOME, so turn right instead (120 is dead centre)
     "organics":  (0, -65),      # back: the far end already points at it. The tray
 }                               # touches something at 70 here, so stop short
 # The tilt servo's cable crosses the yaw axis with no slip ring, so the yaw limits
 # also cap how far it can twist. Don't widen them without re-checking the slack.
-AIM_LIMITS = (-115, 115)   # how far "calibrate.py aim" may nudge a bin, by hand
-LIMITS = {"yaw": (-65, 65), "tilt": (-80, 80)}   # every command is clamped to these
+AIM_LIMITS = (-45, 120)    # how far "calibrate.py aim" may nudge a bin, by hand
+LIMITS = {"yaw": (-30, 115), "tilt": (-80, 80)}   # every command is clamped to these
 
 # ---- motion ----
 YAW_DEG_PER_S = 120       # average speed; the eased peak is 1.5x this

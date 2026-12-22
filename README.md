@@ -91,17 +91,17 @@ python training/fetch_openimages.py --out path/to/openimages --classes Pen Fork 
 
 ### Gimbal (servos)
 
-A yaw servo in the base turns the whole yoke, and a tilt servo on the yoke tips the tray. The tray dumps off either end, so yaw lines it up with a bin and the sign of the tilt picks the end. Recycling and trash use the same end:
+A yaw servo in the base turns the whole yoke, and a tilt servo on the yoke tips the tray. The tray dumps off either end, so yaw lines it up with a bin and the sign of the tilt picks the end. The yaw can only turn about 45° left of HOME on this build, so trash turns right and dumps off the far end:
 
 | Bin | Where | Yaw | Tilt |
 | --- | --- | --- | --- |
 | Recycling | front right | +60° | +80° |
-| Trash (`landfill`) | front left | −60° | +80° |
+| Trash (`landfill`) | front left | +115° | −80° |
 | Compost (`organics`) | back, by the camera | 0° | −65° |
 
 Yaw HOME (0°): stand in front, where the two front bins meet. One open end of the tray points straight at you, with the tilt servo on your left.
 
-Every angle is clamped to yaw ±65° and tilt ±80°. The back bin stops at 65° because the tray touches at 70° there. Only one servo moves at a time, yaw only moves while the tray is level, and moves are ramped, except that each dump stops dead and then jerks forward three more times to throw stuck items off. The numbers are in `hardware/bin_config.py`.
+Every angle is clamped to yaw −30…+115° and tilt ±80°. The back bin stops at 65° because the tray touches at 70° there. Only one servo moves at a time, yaw only moves while the tray is level, and moves are ramped, except that each dump stops dead and then jerks forward three more times to throw stuck items off. The numbers are in `hardware/bin_config.py`.
 
 Wiring:
 
@@ -114,7 +114,7 @@ Wiring:
 
 The servos are powered from the separate 5–6 V supply on the PCA9685's V+ terminal, not from the Pi. Enable I2C with `sudo raspi-config` first.
 
-**Tilt servo cable.** There's no slip ring, so this cable twists as the yoke turns. It can't wind up: yaw stays within ±65° and always unwinds back to 0. Run the cable up close to the yaw axis with a slack loop, and clip it to the base and the yoke while the tray is at HOME, the middle of its travel. Both servos must be in standard mode: in continuous mode the yaw would keep spinning and wrap the cable.
+**Tilt servo cable.** There's no slip ring, so this cable twists as the yoke turns. It can't wind up: yaw stays within −30…+115° and always unwinds back to 0. Run the cable up close to the yaw axis with a slack loop, and clip it to the base and the yoke while the yaw is at about +55°, the middle of its travel. Both servos must be in standard mode: in continuous mode the yaw would keep spinning and wrap the cable.
 
 **Homing.** `python hardware/zero_servos.py` sends both servos to the middle of their travel. The horns don't have to line up: `calibrate.py` measures where HOME really is and saves the offset. Each HOME can be tens of degrees off the servo's middle, as long as its travel still fits.
 
