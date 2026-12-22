@@ -125,6 +125,8 @@ The servos are powered from the separate 5–6 V supply on the PCA9685's V+ term
 3. It then moves each axis +10° and asks if it went the right way: +tilt lowers the tray's +X end, +yaw turns the +X end toward the front right bin. Answer `n` and it flips that axis's invert flag and asks again.
 4. `python hardware/gimbal.py --test` dumps into each bin and comes home, waiting for Enter before each.
 
+If the tray stops short of a bin or turns past it, run `python hardware/calibrate.py aim` (trash) or `... aim recycling`, nudge it into line and press Enter.
+
 `python hardware/gimbal.py --dry-run` prints the moves without hardware, and `python -m pytest tests` checks the motion rules.
 
 ### Cloud second opinion (optional)
