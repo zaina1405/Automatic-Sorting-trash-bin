@@ -57,7 +57,7 @@ def replay(log, yaw=0.0, tilt=0.0):
 
 
 @pytest.mark.parametrize("name,yaw,tilt", [
-    ("recycling", 30, 80), ("organics", -30, -65), ("landfill", -90, 80), ("???", -90, 80)])
+    ("recycling", 60, 80), ("organics", 0, -65), ("landfill", -60, 80), ("???", -60, 80)])
 def test_dump_reaches_the_bin_and_comes_home(rig, name, yaw, tilt):
     gimbal, chip, _ = rig()
     chip.log.clear()
@@ -84,8 +84,8 @@ def test_no_faster_than_the_servo(rig):
 def test_timing(rig):
     gimbal, chip, clock = rig()
     t0 = clock[0]
-    gimbal.yaw_to(-90)
-    assert clock[0] - t0 == pytest.approx(0.75, abs=0.02)
+    gimbal.yaw_to(-60)
+    assert clock[0] - t0 == pytest.approx(0.5, abs=0.02)
     t0 = clock[0]
     gimbal.tilt_to(55)
     assert clock[0] - t0 == pytest.approx(0.5)
@@ -94,9 +94,9 @@ def test_timing(rig):
 def test_clamped(rig):
     gimbal, chip, _ = rig(tilt=90)
     gimbal.yaw_to(400)
-    assert gimbal.pos["yaw"] == 35
+    assert gimbal.pos["yaw"] == 65
     gimbal.yaw_to(-400)
-    assert gimbal.pos["yaw"] == -95
+    assert gimbal.pos["yaw"] == -65
     gimbal.dump("recycling")
     assert max(d for _, a, d in chip.log if a == "tilt") == pytest.approx(80)
     with pytest.raises(ValueError):
@@ -141,16 +141,17 @@ def test_cable_never_winds_up(rig):
         gimbal.dump(name)
         assert gimbal.pos["yaw"] == 0
     yaws = [d for _, axis, d in chip.log if axis == "yaw"]
-    assert min(yaws) == pytest.approx(-90) and max(yaws) == pytest.approx(30)
+    assert min(yaws) == pytest.approx(-60) and max(yaws) == pytest.approx(60)
 
 
-def test_horn_mounted_far_off_centre():
-    """Yaw needs 35 degrees one way and 95 the other, so a badly placed
-    horn is fine if the long side is the one with room."""
-    off = {**CAL["yaw"], "home_us": 1500 + 100 * 6.6}       # 100 degrees off
-    g.check_calibration({**CAL, "yaw": off})
-    with pytest.raises(SystemExit):
-        g.check_calibration({**CAL, "yaw": {**off, "invert": True}})
+def test_horn_mounted_off_centre():
+    for off, fits in ((60, True), (-60, True), (100, False), (-100, False)):
+        cal = {**CAL, "yaw": {**CAL["yaw"], "home_us": 1500 + off * 6.6}}
+        if fits:
+            g.check_calibration(cal)
+        else:
+            with pytest.raises(SystemExit):
+                g.check_calibration(cal)
 
 
 def test_dump_stops_dead_then_jerks(rig):
@@ -171,10 +172,10 @@ def test_tilt_option_cannot_hit_the_back_bin(rig):
 
 
 def test_hand_aimed_bin(rig, monkeypatch):
-    monkeypatch.setattr(g, "load_calibration", lambda: {**CAL, "aim": {"landfill": -104}})
+    monkeypatch.setattr(g, "load_calibration", lambda: {**CAL, "bin_yaw": {"landfill": -74}})
     gimbal, chip, _ = rig()
     chip.log.clear()
     gimbal.dump("landfill")
-    assert min(d for _, axis, d in chip.log if axis == "yaw") == pytest.approx(-104)
+    assert min(d for _, axis, d in chip.log if axis == "yaw") == pytest.approx(-74)
     gimbal.yaw_to(-400)
-    assert gimbal.pos["yaw"] == -104
+    assert gimbal.pos["yaw"] == -74

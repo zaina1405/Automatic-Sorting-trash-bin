@@ -1,8 +1,9 @@
 """Every number the gimbal uses, in one place.
 
-Angles are degrees from HOME (yaw 0, tilt 0: tray level, long axis at 0).
-  + tilt lowers the tray's +X end
-  + yaw  turns the tray's +X end toward the front right bin (at 30 degrees)
+Stand in front, where the two front bins meet. HOME (yaw 0, tilt 0) is the tray
+level, with one open end pointing straight at you and the tilt servo on your left.
+  + yaw  swings the near end to your right
+  + tilt lowers the near end
 The servo-specific numbers (PCA9685 channel, pulse at HOME, us per degree,
 invert flag) are measured by hardware/calibrate.py and saved in
 CALIBRATION_FILE, not here.
@@ -19,21 +20,21 @@ PWM_HZ = 50
 USUAL_CHANNEL = {"yaw": 0, "tilt": 1}   # offered as the default when calibrating
 # Where HOME was found on the assembled gimbal (us), for "calibrate.py quick".
 # Measure again with a full calibration if a horn ever comes off.
-QUICK_HOME_US = {"yaw": 1498, "tilt": 1559}
+QUICK_HOME_US = {"yaw": 1500, "tilt": 1559}
 # Angle to calibrate each axis at.
-CAL_ANGLE = {"yaw": 90, "tilt": 55}
+CAL_ANGLE = {"yaw": 60, "tilt": 55}
 
 # ---- where each bin is: (yaw, tilt) ----
 # organics = compost bin, landfill = trash bin (names the vision code uses)
 BINS = {
-    "recycling": (30, 80),      # front right, at 30 degrees
-    "organics":  (-30, -65),    # back, by the camera mast: the tray touches at 70 here
-    "landfill":  (-90, 80),     # front left, at 270 degrees, off the same end as recycling
-}
+    "recycling": (60, 80),      # front right
+    "landfill":  (-60, 80),     # front left
+    "organics":  (0, -65),      # back: the far end already points at it. The tray
+}                               # touches something at 70 here, so stop short
 # The tilt servo's cable crosses the yaw axis with no slip ring, so the yaw limits
 # also cap how far it can twist. Don't widen them without re-checking the slack.
-AIM_LIMITS = (-115, 55)   # how far "calibrate.py aim" may nudge a bin, by hand
-LIMITS = {"yaw": (-95, 35), "tilt": (-80, 80)}   # every command is clamped to these
+AIM_LIMITS = (-85, 85)    # how far "calibrate.py aim" may nudge a bin, by hand
+LIMITS = {"yaw": (-65, 65), "tilt": (-80, 80)}   # every command is clamped to these
 
 # ---- motion ----
 YAW_DEG_PER_S = 120       # average speed; the eased peak is 1.5x this
