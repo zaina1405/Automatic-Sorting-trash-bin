@@ -10,3 +10,5 @@ runs/
 data/
 *.csv
 collected/
+# measured on each machine
+hardware/calibration.json

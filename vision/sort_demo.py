@@ -478,9 +478,9 @@ def main() -> None:
     ap.add_argument("--no-feedback", action="store_true",
                     help="don't ask or save anything, just sort")
     ap.add_argument("--servo", action="store_true",
-                    help="tilt the plate into the chosen bin (needs the PCA9685)")
-    ap.add_argument("--tilt", type=float, default=40,
-                    help="servo degrees from level when dumping (max 90)")
+                    help="tilt the plate into the chosen bin (needs the PCA9685 and hardware/calibrate.py)")
+    ap.add_argument("--tilt", type=float, default=None,
+                    help="tray tilt in degrees when dumping (to dump shallower than bin_config.py)")
     ap.add_argument("--auto", action="store_true",
                     help="sort automatically when an item settles on the plate")
     ap.add_argument("--trigger", choices=["detect", "motion", "hybrid"], default=None,
@@ -528,8 +528,8 @@ def main() -> None:
 
     # without --servo the plate runs in dry-run mode and just prints its moves
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware"))
-    from plate import Plate
-    plate = Plate(dry_run=not args.servo, tilt=args.tilt)
+    from gimbal import Gimbal
+    plate = Gimbal(dry_run=not args.servo, tilt=args.tilt)
     from lcd import Screen
     screen = Screen(args.lcd) if args.lcd else None
     if screen:

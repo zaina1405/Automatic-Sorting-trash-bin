@@ -3,7 +3,7 @@ huggingface_hub
 # text encoder used by YOLOE (vision/detect_demo.py)
 git+https://github.com/ultralytics/CLIP.git
 # servo driver (Raspberry Pi only)
-adafruit-circuitpython-servokit; platform_machine == "aarch64"
+adafruit-circuitpython-pca9685; platform_machine == "aarch64"
 # status LCD: the GPIO-wired one uses gpiozero (preinstalled on Raspberry Pi OS),
 # these are for an I2C backpack
 RPLCD; platform_machine == "aarch64"

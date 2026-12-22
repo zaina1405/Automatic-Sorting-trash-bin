@@ -19,7 +19,7 @@ Mixed-up bins are a big reason recycling fails: one wrong item can contaminate a
 | --- | --- |
 | Raspberry Pi 5 (8 GB used here; 4 GB should work) | 64-bit Raspberry Pi OS with desktop |
 | USB webcam | any UVC webcam |
-| 3 × Studica 75002 servos + PCA9685 driver + 5–6 V supply (≥ 6 A) | tilting sorting plate |
+| 2 × Studica 75002 servos + PCA9685 driver + 5–6 V supply (≥ 3 A) | gimbal: yaw and tilt |
 | 16x2 HD44780 LCD, optional | shows the chosen bin |
 
 ## Quick start (vision demo)
@@ -89,9 +89,19 @@ For everyday objects that trash datasets skip (pens, forks, cans), `training/fet
 python training/fetch_openimages.py --out path/to/openimages --classes Pen Fork Spoon "Tin can" "Plastic bag"
 ```
 
-### Sorting plate (servos)
+### Gimbal (servos)
 
-Three servos under the plate tilt it toward one of the three bins (two go down, one goes up).
+A yaw servo in the base turns the whole yoke, and a tilt servo on the yoke tips the tray. The tray dumps off either end, so yaw lines it up with a bin and the sign of the tilt picks the end. One end tips further than the other on this build, so that strong end does recycling and trash:
+
+| Bin | Where | Yaw | Tilt |
+| --- | --- | --- | --- |
+| Recycling | front right | +60° | +80° |
+| Trash (`landfill`) | front left | −60° | +80° |
+| Compost (`organics`) | back, by the camera | 0° | −65° |
+
+Yaw HOME (0°): stand in front, where the two front bins meet. The strong end of the tray points straight at you. The yaw servo turns less to the left than to the right, so HOME sits 35° right of its middle; `python hardware/calibrate.py refit` holds the servo there while you put the yoke on, then walks through the rest.
+
+Every angle is clamped to yaw ±65° and tilt ±80°. The back bin stops at 65° because the tray touches at 70° there. Only one servo moves at a time, yaw only moves while the tray is level, and moves are ramped, except that each dump stops dead and then jerks forward three more times to throw stuck items off. The numbers are in `hardware/bin_config.py`.
 
 Wiring:
 
@@ -102,12 +112,22 @@ Wiring:
 | pin 5 (SCL) | SCL |
 | pin 6 (GND) | GND |
 
-Servos A, B, C go on PCA9685 channels 0, 1, 2. The servos are powered from a separate 5–6 V supply on the PCA9685's V+ terminal, not from the Pi. Enable I2C with `sudo raspi-config` first.
+The servos are powered from the separate 5–6 V supply on the PCA9685's V+ terminal, not from the Pi. Enable I2C with `sudo raspi-config` first.
 
-```bash
-python hardware/calibrate_servos.py   # find each servo's level angle
-python hardware/plate.py               # tilt into each bin
-```
+**Tilt servo cable.** There's no slip ring, so this cable twists as the yoke turns. It can't wind up: yaw stays within ±65° and always unwinds back to 0. Run the cable up close to the yaw axis with a slack loop, and clip it to the base and the yoke while the tray is at HOME, the middle of its travel. Both servos must be in standard mode: in continuous mode the yaw would keep spinning and wrap the cable.
+
+**Homing.** `python hardware/zero_servos.py` sends both servos to the middle of their travel. The horns don't have to line up: `calibrate.py` measures where HOME really is and saves the offset. Each HOME can be tens of degrees off the servo's middle, as long as its travel still fits.
+
+**First-time setup**, with the tray empty:
+
+1. Level the tray by hand, pointing at HOME, *then* switch on the servo power. A hobby servo can't report where it is, so its first move after power-on is a jump, not a ramp.
+2. `python hardware/calibrate.py`. Enter the PCA9685 channel each servo is plugged into, jog each servo to HOME and press Enter, then to a known angle (+60° yaw, +55° tilt, using a phone level) and press Enter. This saves the HOME pulse, the µs per degree and the direction to `hardware/calibration.json`.
+3. It then moves each axis +10° and asks if it went the right way: +tilt lowers the open end nearest you, +yaw swings it to your right. Answer `n` and it flips that axis's invert flag and asks again.
+4. `python hardware/gimbal.py --test` dumps into each bin and comes home, waiting for Enter before each.
+
+If the tray is crooked at HOME, or stops short of a bin or turns past it, run `python hardware/calibrate.py aim`. It goes to HOME and each bin; nudge it into line and press Enter. Add a name (`aim landfill`) to redo just one.
+
+`python hardware/gimbal.py --dry-run` prints the moves without hardware, and `python -m pytest tests` checks the motion rules.
 
 ### Cloud second opinion (optional)
 
@@ -198,7 +218,7 @@ In auto mode, while nothing is on the plate:
 - Hold up a QR code that says `trashbin:dance` and it dances on demand. Hold
   it above the plate rather than leaving it on top; the bin won't try to sort it.
 
-`python hardware/plate.py --dance` tests the dance on its own, and `--no-fun`
+`python hardware/gimbal.py --dance` tests the dance on its own, and `--no-fun`
 turns all of this off.
 
 ### Start on boot
