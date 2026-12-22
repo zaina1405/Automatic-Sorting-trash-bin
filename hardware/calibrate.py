@@ -126,7 +126,7 @@ def check_directions() -> None:
             ("tilt", gimbal.tilt_to, "Did the open end nearest YOU go DOWN?"),
             ("yaw", gimbal.yaw_to, "Did the open end nearest YOU swing to your RIGHT?")):
         while True:
-            input(f"\n{axis} will move a little and come back. Watch it, then press Enter...")
+            input(f"\nPress Enter, then watch: the {axis} moves a little and comes back...")
             move(10)
             gimbal.wait(1.0)
             move(0)
