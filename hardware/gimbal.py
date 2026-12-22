@@ -47,7 +47,7 @@ class PCA9685:
 def check_axis(axis: str, axis_cal: dict) -> None:
     """Refuse numbers that can't be right, rather than drive into a hard stop."""
     # a wrong scale here would make every dump steeper or shallower than asked
-    ratio = axis_cal["us_per_deg"] / cfg.NOMINAL_US_PER_DEG
+    ratio = axis_cal["us_per_deg"] / cfg.US_PER_DEG[axis]
     if not 0.93 < ratio < 1.07:
         angle = cfg.CAL_ANGLE[axis]
         raise SystemExit(f"{axis}: the servo turned {ratio * angle:.0f} degrees between your two "
@@ -80,6 +80,14 @@ def to_deg(axis_cal: dict, us: float) -> float:
 def load_calibration() -> dict:
     try:
         cal = json.loads(cfg.CALIBRATION_FILE.read_text())
+        for axis in cfg.US_PER_DEG:
+            if "measured" not in cal[axis]:
+                # saved by an older version: "quick" always wrote the 300 degree scale
+                cal[axis]["measured"] = abs(cal[axis]["us_per_deg"] - 2000 / 300) > 1e-6
+                if axis == "yaw" and not cal[axis]["measured"]:
+                    cal.pop("bin_yaw", None)
+            if not cal[axis]["measured"]:       # follow TRAVEL_DEG in bin_config.py
+                cal[axis]["us_per_deg"] = cfg.US_PER_DEG[axis]
         check_calibration(cal)
     except FileNotFoundError:
         raise SystemExit("Not calibrated yet. Run: python hardware/calibrate.py")

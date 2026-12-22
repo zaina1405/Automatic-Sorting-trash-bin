@@ -12,7 +12,7 @@ import bin_config as cfg
 import gimbal as g
 
 YAW, TILT = 4, 7
-CAL = {"yaw": {"channel": YAW, "home_us": 1480.0, "us_per_deg": 6.6, "invert": False},
+CAL = {"yaw": {"channel": YAW, "home_us": 1480.0, "us_per_deg": 7.3, "invert": False},
        "tilt": {"channel": TILT, "home_us": 1530.0, "us_per_deg": 6.7, "invert": True}}
 
 
@@ -145,8 +145,8 @@ def test_cable_never_winds_up(rig):
 
 
 def test_horn_mounted_off_centre():
-    for off, fits in ((60, True), (-60, True), (100, False), (-100, False)):
-        cal = {**CAL, "yaw": {**CAL["yaw"], "home_us": 1500 + off * 6.6}}
+    for off, fits in ((50, True), (-50, True), (100, False), (-100, False)):
+        cal = {**CAL, "yaw": {**CAL["yaw"], "home_us": 1500 + off * 7.3}}
         if fits:
             g.check_calibration(cal)
         else:
@@ -179,3 +179,17 @@ def test_hand_aimed_bin(rig, monkeypatch):
     assert min(d for _, axis, d in chip.log if axis == "yaw") == pytest.approx(-74)
     gimbal.yaw_to(-400)
     assert gimbal.pos["yaw"] == -74
+
+
+def test_old_quick_calibration_follows_travel_deg(tmp_path, monkeypatch):
+    import json
+    old = {axis: {**CAL[axis], "us_per_deg": 2000 / 300} for axis in CAL}
+    path = tmp_path / "calibration.json"
+    path.write_text(json.dumps({**old, "bin_yaw": {"landfill": -70}}))
+    monkeypatch.setattr(cfg, "CALIBRATION_FILE", path)
+    for _ in range(2):      # again after being saved in the new form
+        cal = g.load_calibration()
+        assert cal["yaw"]["us_per_deg"] == pytest.approx(2000 / 270)
+        assert cal["tilt"]["us_per_deg"] == pytest.approx(2000 / 300)
+        assert "bin_yaw" not in cal
+        path.write_text(json.dumps(cal))
