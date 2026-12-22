@@ -1,7 +1,7 @@
 """Every number the gimbal uses, in one place.
 
 Stand in front, where the two front bins meet. HOME (yaw 0, tilt 0) is the tray
-level, with one open end pointing straight at you and the tilt servo on your left.
+level, with the strong open end pointing straight at you.
   + yaw  swings the near end to your right
   + tilt lowers the near end
 The servo-specific numbers (PCA9685 channel, pulse at HOME, us per degree,
@@ -29,16 +29,19 @@ CAL_ANGLE = {"yaw": 60, "tilt": 55}
 
 # ---- where each bin is: (yaw, tilt) ----
 # organics = compost bin, landfill = trash bin (names the vision code uses)
+# The end nearest you at HOME is the strong one: it tips to 80, the other touches at 70.
 BINS = {
-    "recycling": (60, 80),      # front right
-    "landfill":  (115, -80),    # front left, off the far end: the yaw stops 45 degrees
-                                # left of HOME, so turn right instead (120 is dead centre)
-    "organics":  (0, -65),      # back: the far end already points at it. The tray
-}                               # touches something at 70 here, so stop short
+    "recycling": (60, 80),      # front right, strong end
+    "landfill":  (-60, 80),     # front left, strong end
+    "organics":  (0, -65),      # back, weak end: it already points there
+}
+# The yaw servo turns 45 degrees left of its middle but 115 right, so the yoke goes on
+# with HOME this far right of the middle ("calibrate.py refit"). Then 60 fits both ways.
+HOME_RIGHT_OF_MIDDLE = 35
 # The tilt servo's cable crosses the yaw axis with no slip ring, so the yaw limits
 # also cap how far it can twist. Don't widen them without re-checking the slack.
-AIM_LIMITS = (-45, 135)    # how far "calibrate.py aim" may nudge a bin, by hand
-LIMITS = {"yaw": (-30, 115), "tilt": (-80, 80)}   # every command is clamped to these
+AIM_LIMITS = (-80, 80)     # how far "calibrate.py aim" may nudge a bin, by hand
+LIMITS = {"yaw": (-65, 65), "tilt": (-80, 80)}   # every command is clamped to these
 
 # ---- motion ----
 YAW_DEG_PER_S = 120       # average speed; the eased peak is 1.5x this

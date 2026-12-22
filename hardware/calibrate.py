@@ -5,10 +5,11 @@
     python hardware/calibrate.py tilt        # redo one axis
     python hardware/calibrate.py aim         # line up HOME and every bin by eye
     python hardware/calibrate.py aim recycling   # or just one of them
+    python hardware/calibrate.py refit       # put the yoke back on in the right place
     python hardware/calibrate.py check       # only re-check the directions
 
-Yaw HOME: stand in front, where the two front bins meet. One open end of the
-tray points straight at you, and the tilt servo is on your left.
+Yaw HOME: stand in front, where the two front bins meet. The strong end of
+the tray (the one that tips further) points straight at you.
 
 Keep the tray EMPTY. Level it by hand and point it at HOME before switching on
 the servo power, because a servo jumps to its first position at full speed.
@@ -23,7 +24,7 @@ import sys
 import time
 
 import bin_config as cfg
-from gimbal import PCA9685, Gimbal, check_axis, check_calibration, to_us
+from gimbal import PCA9685, Gimbal, check_axis, check_calibration, to_deg, to_us
 
 FINE, COARSE = 1, 4     # PCA9685 steps per key press: about 0.7 and 3 degrees
 KEYS = {"d": COARSE, "a": -COARSE, "c": FINE, "z": -FINE}
@@ -88,7 +89,7 @@ def calibrate(driver, axis: str) -> dict:
         input("  The servo will jump to its middle. Hands clear, then Enter...")
         start = 1500.0
     print("  Jog until the tray is exactly at HOME " +
-          ("(dead level)." if axis == "tilt" else "(standing in front:\n  one open end pointing straight at you, tilt servo on your left)."))
+          ("(dead level)." if axis == "tilt" else "(standing in front:\n  the strong open end pointing straight at you)."))
     # Never jog further than the limits: the frame has hard stops, and turning
     # the yaw too far winds up the tilt servo's cable (there's no slip ring).
     # HOME can be well off the servo's middle, as long as the travel each side
@@ -144,7 +145,7 @@ def check_directions() -> None:
 AIM_AT = {
     "home": "the open end nearest you points STRAIGHT AT YOU, over the gap",
     "recycling": "that same end points at the middle of the front RIGHT bin",
-    "landfill": "the OTHER open end points at the middle of the front LEFT bin",
+    "landfill": "that same end points at the middle of the front LEFT bin",
     "organics": "the far open end points at the middle of the BACK bin",
 }
 
@@ -195,10 +196,35 @@ def aim_one(gimbal, name: str) -> None:
     save(cal)
 
 
+def refit() -> None:
+    """Hold the yaw servo where HOME should be while the yoke goes back on."""
+    input("Lift the yoke OFF the yaw servo first. Off? Enter to move the bare servo...")
+    gimbal = Gimbal()
+    cal = gimbal.cal
+    middle = (cfg.PULSE_MIN_US + cfg.PULSE_MAX_US) / 2
+    old_home = cal["yaw"]["home_us"]
+    cal["yaw"]["home_us"] = to_us({**cal["yaw"], "home_us": middle}, cfg.HOME_RIGHT_OF_MIDDLE)
+    cal.pop("bin_yaw", None)
+    check_calibration(cal)
+    gimbal.pos["yaw"] = to_deg(cal["yaw"], old_home)    # where it is, seen from the new HOME
+    gimbal.home()
+    save(cal)
+    print("\nThe servo is holding at the new HOME. Don't turn its shaft.\n"
+          "Put the yoke back on with the tray's STRONG end (the one that tips further)\n"
+          "pointing straight at you, over the gap between the two front bins.")
+    input("Yoke on and wire slack? Enter...")
+    check_directions()
+    print("\nNow line up each position.")
+    aim(list(AIM_AT))
+
+
 def main() -> None:
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
-    if what not in ("all", "quick", "yaw", "tilt", "check", "aim"):
+    if what not in ("all", "quick", "yaw", "tilt", "check", "aim", "refit"):
         raise SystemExit(__doc__)
+    if what == "refit":
+        refit()
+        return
     if what == "aim":
         aim(sys.argv[2:] or list(AIM_AT))
         return
