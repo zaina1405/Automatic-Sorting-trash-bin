@@ -46,13 +46,13 @@ def read_key() -> str:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
 
-def jog(driver, channel: int, us: float, lo: float, hi: float) -> float:
+def jog(driver, axis: str, channel: int, us: float, lo: float, hi: float) -> float:
     """Move with the keys until Enter. Returns the pulse in microseconds."""
     print("  a / d = big step, z / c = small step, Enter = save, q = quit")
     while True:
         us = max(lo, min(hi, us))
         driver.write(channel, us)
-        servo_deg = (us - cfg.PULSE_MIN_US) / cfg.NOMINAL_US_PER_DEG
+        servo_deg = (us - cfg.PULSE_MIN_US) / cfg.US_PER_DEG[axis]
         print(f"\r  servo at {servo_deg:5.1f} deg ({us:.0f} us)  ", end="", flush=True)
         key = read_key()
         if key in "\r\n":
@@ -86,7 +86,7 @@ def calibrate(driver, axis: str) -> dict:
     channel = ask_channel(axis)
     start = driver.read(channel)
     if start is None:
-        input("  The servo will jump to its middle (150 degrees). Hands clear, then Enter...")
+        input("  The servo will jump to its middle. Hands clear, then Enter...")
         start = 1500.0
     print("  Jog until the tray is exactly at HOME " +
           ("(dead level)." if axis == "tilt" else "(standing in front:\n  one open end pointing straight at you, tilt servo on your left)."))
@@ -94,21 +94,21 @@ def calibrate(driver, axis: str) -> dict:
     # the yaw too far winds up the tilt servo's cable (there's no slip ring).
     # HOME can be well off the servo's middle, as long as the travel each side
     # of it still fits (check_calibration makes sure once we know which way + is).
-    near, reach = (f(abs(v) for v in cfg.LIMITS[axis]) * cfg.NOMINAL_US_PER_DEG
+    near, reach = (f(abs(v) for v in cfg.LIMITS[axis]) * cfg.US_PER_DEG[axis]
                    for f in (min, max))
     lo, hi = cfg.PULSE_MIN_US + near, cfg.PULSE_MAX_US - near
     walk(driver, channel, start, max(lo, min(hi, start)))
     print("  (If the keys stop working before HOME, the horn has to be moved.)")
-    home = jog(driver, channel, start, lo, hi)
+    home = jog(driver, axis, channel, start, lo, hi)
     angle = cfg.CAL_ANGLE[axis]
-    here = (home - cfg.PULSE_MIN_US) / cfg.NOMINAL_US_PER_DEG
+    here = (home - cfg.PULSE_MIN_US) / cfg.US_PER_DEG[axis]
     print(f"  Now MOVE it until {TARGETS[axis]}.")
     print(f"  The number should end up near {here + angle:.0f} or {here - angle:.0f}, "
           "depending on which way the servo turns.")
-    there = jog(driver, channel, home, max(cfg.PULSE_MIN_US, home - reach),
+    there = jog(driver, axis, channel, home, max(cfg.PULSE_MIN_US, home - reach),
                 min(cfg.PULSE_MAX_US, home + reach))
     walk(driver, channel, there, home)
-    return {"channel": channel, "home_us": round(home, 2),
+    return {"channel": channel, "home_us": round(home, 2), "measured": True,
             "us_per_deg": round(abs(there - home) / angle, 4),
             "invert": there < home}
 
@@ -190,7 +190,8 @@ def main() -> None:
         return
     if what == "quick":
         save({axis: {"channel": cfg.USUAL_CHANNEL[axis], "home_us": cfg.QUICK_HOME_US[axis],
-                     "us_per_deg": cfg.NOMINAL_US_PER_DEG, "invert": False}
+                     "us_per_deg": cfg.US_PER_DEG[axis], "measured": False,
+                     "invert": False}
               for axis in ("yaw", "tilt")})
     elif what != "check":
         driver = PCA9685()

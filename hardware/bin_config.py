@@ -12,10 +12,13 @@ from pathlib import Path
 
 CALIBRATION_FILE = Path(__file__).resolve().parent / "calibration.json"
 
-# Studica 75002: 500-2500 us over 300 degrees. Only used to sanity-check the
-# calibration and for --dry-run; real moves use the measured numbers.
 PULSE_MIN_US, PULSE_MAX_US = 500, 2500
-NOMINAL_US_PER_DEG = (PULSE_MAX_US - PULSE_MIN_US) / 300
+# How far each servo turns from the shortest pulse to the longest. Studica lists
+# 300 for the 75002, but the yaw one falls short, as if it were a 270 servo.
+# If the yaw stops short, lower its number; if it goes past, raise it. (The tilt
+# angles below were tuned by eye with 300, so leave that one alone.)
+TRAVEL_DEG = {"yaw": 270, "tilt": 300}
+US_PER_DEG = {axis: (PULSE_MAX_US - PULSE_MIN_US) / deg for axis, deg in TRAVEL_DEG.items()}
 PWM_HZ = 50
 USUAL_CHANNEL = {"yaw": 0, "tilt": 1}   # offered as the default when calibrating
 # Where HOME was found on the assembled gimbal (us), for "calibrate.py quick".

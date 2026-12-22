@@ -1,4 +1,4 @@
-"""Send both servos to 150 degrees, the middle of their 300 degree travel.
+"""Send both servos to the middle of their travel.
 
     python hardware/zero_servos.py          # both
     python hardware/zero_servos.py yaw      # just one
@@ -26,7 +26,7 @@ def main() -> None:
     for axis in axes:
         print(f"\n{axis.upper()}")
         channel = ask_channel(axis)
-        input("  Hands clear? Enter to go to 150 degrees...")
+        input("  Hands clear? Enter to go to the middle...")
         ok = False
         try:
             driver.write(channel, CENTRE_US)
@@ -37,9 +37,9 @@ def main() -> None:
             if not ok:
                 driver.write(channel, 0)    # no pulse = servo relaxes
         if not ok:
-            raise SystemExit(f"  Let go of the {axis} servo. At 150 degrees it runs into the "
+            raise SystemExit(f"  Let go of the {axis} servo. There it runs into the "
                              "frame, so this horn does have to be moved.")
-        print(f"  {axis} is at 150 degrees and holding")
+        print(f"  {axis} is in the middle and holding")
     print("\nHolding. Next: python hardware/calibrate.py (or 'calibrate.py aim home' if it was "
           "calibrated before)")
 
