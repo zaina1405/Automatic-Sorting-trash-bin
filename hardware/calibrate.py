@@ -3,6 +3,8 @@
     python hardware/calibrate.py             # both axes, then check directions
     python hardware/calibrate.py quick       # known HOME, just two yes/no questions
     python hardware/calibrate.py tilt        # redo one axis
+    python hardware/calibrate.py aim         # nudge where it turns to for trash
+    python hardware/calibrate.py aim recycling   # or for another bin
     python hardware/calibrate.py check       # only re-check the directions
 
 Yaw HOME: stand at the trash bin and face the machine. The tray is sideways to
@@ -141,10 +143,45 @@ def check_directions() -> None:
                 print(f"flipped {axis}. Once more to confirm:")
 
 
+def aim(name: str) -> None:
+    """Turn to one bin, nudge until it lines up, and save that angle."""
+    if name not in cfg.BINS:
+        raise SystemExit(f"pick one of: {', '.join(cfg.BINS)}")
+    gimbal = Gimbal()
+    deg = gimbal.cal.get("aim", {}).get(name, cfg.BINS[name][0])
+    input(f"Tray EMPTY? Enter to turn to {name}...")
+    try:
+        gimbal.yaw_to(deg)
+        for limit in cfg.AIM_LIMITS:
+            gimbal.allow_yaw(limit)
+        print("  Seen from the front, with the open end nearest you at HOME:\n"
+              "  a / d = 3 degrees left / right, z / c = 1 degree left / right\n"
+              "  Enter = save, q = quit. Watch the tilt servo's wire.")
+        while True:
+            print(f"\r  turned {deg:+4.0f} degrees from HOME ", end="", flush=True)
+            key = read_key()
+            if key in "\r\n":
+                break
+            if key == "q":
+                raise SystemExit("\nnot saved")
+            deg += {"a": -3, "d": 3, "z": -1, "c": 1}.get(key, 0)
+            gimbal.yaw_to(deg)
+            deg = gimbal.pos["yaw"]
+        print()
+        gimbal.cal.setdefault("aim", {})[name] = deg
+        save(gimbal.cal)
+    finally:
+        gimbal.home()
+    print("Next: python hardware/gimbal.py --test")
+
+
 def main() -> None:
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
-    if what not in ("all", "quick", "yaw", "tilt", "check"):
+    if what not in ("all", "quick", "yaw", "tilt", "check", "aim"):
         raise SystemExit(__doc__)
+    if what == "aim":
+        aim(sys.argv[2] if len(sys.argv) > 2 else "landfill")
+        return
     if what == "quick":
         save({axis: {"channel": cfg.USUAL_CHANNEL[axis], "home_us": cfg.QUICK_HOME_US[axis],
                      "us_per_deg": cfg.NOMINAL_US_PER_DEG, "invert": False}
@@ -158,6 +195,7 @@ def main() -> None:
         for axis in (("tilt", "yaw") if what == "all" else (what,)):
             while True:
                 cal[axis] = calibrate(driver, axis)
+                cal.pop("aim", None)        # measured from the old HOME
                 try:
                     check_axis(axis, cal[axis])
                     break

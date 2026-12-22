@@ -168,3 +168,13 @@ def test_tilt_option_cannot_hit_the_back_bin(rig):
     chip.log.clear()
     gimbal.dump("organics")
     assert min(d for _, axis, d in chip.log if axis == "tilt") == pytest.approx(-65)
+
+
+def test_hand_aimed_bin(rig, monkeypatch):
+    monkeypatch.setattr(g, "load_calibration", lambda: {**CAL, "aim": {"landfill": -104}})
+    gimbal, chip, _ = rig()
+    chip.log.clear()
+    gimbal.dump("landfill")
+    assert min(d for _, axis, d in chip.log if axis == "yaw") == pytest.approx(-104)
+    gimbal.yaw_to(-400)
+    assert gimbal.pos["yaw"] == -104

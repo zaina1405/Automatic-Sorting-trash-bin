@@ -103,17 +103,27 @@ class Gimbal:
         self.dry_run = dry_run
         self.tilt = tilt               # dump shallower than BINS says, if given
         self.pos = {"yaw": None, "tilt": None}
+        self.cal, self.limits = {}, dict(cfg.LIMITS)
         if dry_run:
             print("[dry run] servos off, printing moves only")
             self.pos = {"yaw": 0.0, "tilt": 0.0}
             return
         self.cal = load_calibration()
+        for yaw in self.cal.get("aim", {}).values():
+            self.allow_yaw(yaw)
         self.driver = driver or PCA9685()
         for axis in self.pos:
             us = self.driver.read(self.cal[axis]["channel"])
             if us is not None:
                 self.pos[axis] = to_deg(self.cal[axis], us)
         self.home()
+
+    def allow_yaw(self, deg: float) -> None:
+        """Stretch the yaw limits to reach a hand-aimed bin."""
+        low, high = cfg.AIM_LIMITS
+        deg = max(low, min(high, deg))
+        lo, hi = self.limits["yaw"]
+        self.limits["yaw"] = (min(lo, deg), max(hi, deg))
 
     # ---- single-axis moves ----
 
@@ -124,7 +134,7 @@ class Gimbal:
     def _move(self, axis: str, target: float, speed: float, curve=ease) -> None:
         if not math.isfinite(target):
             raise ValueError(f"bad {axis} angle: {target}")
-        lo, hi = cfg.LIMITS[axis]
+        lo, hi = self.limits[axis]
         target = max(lo, min(hi, target))
         start = self.pos[axis]
         if self.dry_run:
@@ -173,7 +183,10 @@ class Gimbal:
         self.wait(cfg.HOME_SETTLE_S)
 
     def dump(self, bin_name: str) -> None:
-        yaw, tilt = cfg.BINS.get(bin_name, cfg.BINS["landfill"])
+        if bin_name not in cfg.BINS:
+            bin_name = "landfill"
+        yaw, tilt = cfg.BINS[bin_name]
+        yaw = self.cal.get("aim", {}).get(bin_name, yaw)    # nudged by hand
         if self.tilt is not None:
             tilt = math.copysign(min(self.tilt, abs(tilt)), tilt)   # never steeper than BINS
         self.tilt_to(0)
