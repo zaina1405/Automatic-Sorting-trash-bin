@@ -3,9 +3,8 @@
     python hardware/calibrate.py             # both axes, then check directions
     python hardware/calibrate.py quick       # known HOME, just two yes/no questions
     python hardware/calibrate.py tilt        # redo one axis
-    python hardware/calibrate.py aim         # nudge where it turns to for trash
-    python hardware/calibrate.py aim recycling   # or for another bin
-    python hardware/calibrate.py aim home    # or HOME itself, after refitting the yoke
+    python hardware/calibrate.py aim         # line up HOME and every bin by eye
+    python hardware/calibrate.py aim recycling   # or just one of them
     python hardware/calibrate.py check       # only re-check the directions
 
 Yaw HOME: stand in front, where the two front bins meet. One open end of the
@@ -142,43 +141,58 @@ def check_directions() -> None:
                 print(f"flipped {axis}. Once more to confirm:")
 
 
-def aim(name: str) -> None:
-    """Turn to one bin, nudge until it lines up, and save that angle."""
-    if name != "home" and name not in cfg.BINS:
-        raise SystemExit(f"pick one of: home, {', '.join(cfg.BINS)}")
+AIM_AT = {
+    "home": "the open end nearest you points STRAIGHT AT YOU, over the gap",
+    "recycling": "that same end points at the middle of the front RIGHT bin",
+    "landfill": "the OTHER open end points at the middle of the front LEFT bin",
+    "organics": "the far open end points at the middle of the BACK bin",
+}
+
+
+def aim(names: list) -> None:
+    """Line the tray up with HOME and each bin by eye, saving each one."""
+    if not set(names) <= AIM_AT.keys():
+        raise SystemExit(f"pick from: {', '.join(AIM_AT)}")
     gimbal = Gimbal()
-    deg = gimbal.cal.get("bin_yaw", {}).get(name, cfg.BINS.get(name, (0, 0))[0])
-    input(f"Tray EMPTY? Enter to turn to {name}...")
+    print("Tray EMPTY. Stand in front, where the two front bins meet.\n"
+          "a / d = 3 degrees left / right, z / c = 1 degree, Enter = save, q = stop here")
     try:
-        gimbal.yaw_to(deg)
-        for limit in cfg.AIM_LIMITS:
-            gimbal.allow_yaw(limit)
-        print("  Standing in front, watch the open end nearest you:\n"
-              "  a / d = 3 degrees left / right, z / c = 1 degree left / right\n"
-              "  Enter = save, q = quit. Watch the tilt servo's wire.")
-        while True:
-            print(f"\r  turned {deg:+4.0f} degrees from HOME ", end="", flush=True)
-            key = read_key()
-            if key in "\r\n":
-                break
-            if key == "q":
-                raise SystemExit("\nnot saved")
-            deg += {"a": -3, "d": 3, "z": -1, "c": 1}.get(key, 0)
-            gimbal.yaw_to(deg)
-            deg = gimbal.pos["yaw"]
-        print()
-        if name == "home":
-            # what we call 0 is now here; nudged bins were measured from the old 0
-            gimbal.cal["yaw"]["home_us"] = to_us(gimbal.cal["yaw"], deg)
-            gimbal.cal.pop("bin_yaw", None)
-            gimbal.pos["yaw"] = 0.0
-            check_calibration(gimbal.cal)
-        else:
-            gimbal.cal.setdefault("bin_yaw", {})[name] = deg
-        save(gimbal.cal)
+        for n, name in enumerate(names, 1):
+            input(f"\n{n}/{len(names)} {name.upper()}: press Enter and it turns there...")
+            aim_one(gimbal, name)
     finally:
         gimbal.home()
-    print("Next: python hardware/gimbal.py --test")
+    print("\nAll saved. Next: python hardware/gimbal.py --test")
+
+
+def aim_one(gimbal, name: str) -> None:
+    cal = gimbal.cal
+    deg = cal.get("bin_yaw", {}).get(name, cfg.BINS.get(name, (0, 0))[0])
+    for limit in cfg.AIM_LIMITS:
+        gimbal.allow_yaw(limit)
+    gimbal.yaw_to(deg)
+    print(f"  Nudge it until {AIM_AT[name]}, then press Enter.")
+    while True:
+        print(f"\r  turned {deg:+4.0f} degrees from HOME ", end="", flush=True)
+        key = read_key()
+        if key in "\r\n":
+            break
+        if key == "q":
+            raise SystemExit(f"\n{name} not saved")
+        new = deg + {"a": -3, "d": 3, "z": -1, "c": 1}.get(key, 0)
+        if cfg.PULSE_MIN_US <= to_us(cal["yaw"], new) <= cfg.PULSE_MAX_US:
+            gimbal.yaw_to(new)
+            deg = gimbal.pos["yaw"]
+    print()
+    if name == "home":
+        # what we call 0 is now here; nudged bins were measured from the old 0
+        cal["yaw"]["home_us"] = to_us(cal["yaw"], deg)
+        cal.pop("bin_yaw", None)
+        gimbal.pos["yaw"] = 0.0
+        check_calibration(cal)
+    else:
+        cal.setdefault("bin_yaw", {})[name] = deg
+    save(cal)
 
 
 def main() -> None:
@@ -186,7 +200,7 @@ def main() -> None:
     if what not in ("all", "quick", "yaw", "tilt", "check", "aim"):
         raise SystemExit(__doc__)
     if what == "aim":
-        aim(sys.argv[2] if len(sys.argv) > 2 else "landfill")
+        aim(sys.argv[2:] or list(AIM_AT))
         return
     if what == "quick":
         save({axis: {"channel": cfg.USUAL_CHANNEL[axis], "home_us": cfg.QUICK_HOME_US[axis],

@@ -37,7 +37,7 @@ BINS = {
 }                               # touches something at 70 here, so stop short
 # The tilt servo's cable crosses the yaw axis with no slip ring, so the yaw limits
 # also cap how far it can twist. Don't widen them without re-checking the slack.
-AIM_LIMITS = (-45, 120)    # how far "calibrate.py aim" may nudge a bin, by hand
+AIM_LIMITS = (-45, 135)    # how far "calibrate.py aim" may nudge a bin, by hand
 LIMITS = {"yaw": (-30, 115), "tilt": (-80, 80)}   # every command is clamped to these
 
 # ---- motion ----
