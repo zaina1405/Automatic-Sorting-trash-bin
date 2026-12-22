@@ -109,7 +109,7 @@ class Gimbal:
             self.pos = {"yaw": 0.0, "tilt": 0.0}
             return
         self.cal = load_calibration()
-        for yaw in self.cal.get("aim", {}).values():
+        for yaw in self.cal.get("bin_yaw", {}).values():
             self.allow_yaw(yaw)
         self.driver = driver or PCA9685()
         for axis in self.pos:
@@ -186,7 +186,7 @@ class Gimbal:
         if bin_name not in cfg.BINS:
             bin_name = "landfill"
         yaw, tilt = cfg.BINS[bin_name]
-        yaw = self.cal.get("aim", {}).get(bin_name, yaw)    # nudged by hand
+        yaw = self.cal.get("bin_yaw", {}).get(bin_name, yaw)    # nudged by hand
         if self.tilt is not None:
             tilt = math.copysign(min(self.tilt, abs(tilt)), tilt)   # never steeper than BINS
         self.tilt_to(0)

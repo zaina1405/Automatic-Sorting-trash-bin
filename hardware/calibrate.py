@@ -5,17 +5,17 @@
     python hardware/calibrate.py tilt        # redo one axis
     python hardware/calibrate.py aim         # nudge where it turns to for trash
     python hardware/calibrate.py aim recycling   # or for another bin
+    python hardware/calibrate.py aim home    # or HOME itself, after refitting the yoke
     python hardware/calibrate.py check       # only re-check the directions
 
-Yaw HOME: stand at the trash bin and face the machine. The tray is sideways to
-you: a tall side wall faces you, one open end points right (toward the
-front right bin, called +X) and the other points left (toward the back bin).
+Yaw HOME: stand in front, where the two front bins meet. One open end of the
+tray points straight at you, and the tilt servo is on your left.
 
 Keep the tray EMPTY. Level it by hand and point it at HOME before switching on
 the servo power, because a servo jumps to its first position at full speed.
 
 For each axis you say which PCA9685 channel it is on, then jog the servo
-to two positions and press Enter at each: HOME, then a known angle (+90 yaw,
+to two positions and press Enter at each: HOME, then a known angle (+60 yaw,
 +55 tilt). The difference gives the us per degree, and which way the
 pulse went gives the invert flag. Use a phone's level app for the tilt.
 """
@@ -24,14 +24,13 @@ import sys
 import time
 
 import bin_config as cfg
-from gimbal import PCA9685, Gimbal, check_axis, check_calibration
+from gimbal import PCA9685, Gimbal, check_axis, check_calibration, to_us
 
 FINE, COARSE = 1, 4     # PCA9685 steps per key press: about 0.7 and 3 degrees
 KEYS = {"d": COARSE, "a": -COARSE, "c": FINE, "z": -FINE}
 TARGETS = {
-    "yaw": ("the tray has turned exactly 90 degrees: the open end near the front right "
-            "bin swings over that bin and past it, until the other end points straight at the trash bin"),
-    "tilt": "the tray's right end, seen from the trash bin, is DOWN by 55 degrees",
+    "yaw": "the open end nearest you points at the middle of the front right bin",
+    "tilt": "the open end nearest you is DOWN by 55 degrees",
 }
 
 
@@ -90,7 +89,7 @@ def calibrate(driver, axis: str) -> dict:
         input("  The servo will jump to its middle (150 degrees). Hands clear, then Enter...")
         start = 1500.0
     print("  Jog until the tray is exactly at HOME " +
-          ("(dead level)." if axis == "tilt" else "(from the trash bin: side wall facing you,\n  open ends pointing left and right)."))
+          ("(dead level)." if axis == "tilt" else "(standing in front:\n  one open end pointing straight at you, tilt servo on your left)."))
     # Never jog further than the limits: the frame has hard stops, and turning
     # the yaw too far winds up the tilt servo's cable (there's no slip ring).
     # HOME can be well off the servo's middle, as long as the travel each side
@@ -145,16 +144,16 @@ def check_directions() -> None:
 
 def aim(name: str) -> None:
     """Turn to one bin, nudge until it lines up, and save that angle."""
-    if name not in cfg.BINS:
-        raise SystemExit(f"pick one of: {', '.join(cfg.BINS)}")
+    if name != "home" and name not in cfg.BINS:
+        raise SystemExit(f"pick one of: home, {', '.join(cfg.BINS)}")
     gimbal = Gimbal()
-    deg = gimbal.cal.get("aim", {}).get(name, cfg.BINS[name][0])
+    deg = gimbal.cal.get("bin_yaw", {}).get(name, cfg.BINS.get(name, (0, 0))[0])
     input(f"Tray EMPTY? Enter to turn to {name}...")
     try:
         gimbal.yaw_to(deg)
         for limit in cfg.AIM_LIMITS:
             gimbal.allow_yaw(limit)
-        print("  Seen from the front, with the open end nearest you at HOME:\n"
+        print("  Standing in front, watch the open end nearest you:\n"
               "  a / d = 3 degrees left / right, z / c = 1 degree left / right\n"
               "  Enter = save, q = quit. Watch the tilt servo's wire.")
         while True:
@@ -168,7 +167,14 @@ def aim(name: str) -> None:
             gimbal.yaw_to(deg)
             deg = gimbal.pos["yaw"]
         print()
-        gimbal.cal.setdefault("aim", {})[name] = deg
+        if name == "home":
+            # what we call 0 is now here; nudged bins were measured from the old 0
+            gimbal.cal["yaw"]["home_us"] = to_us(gimbal.cal["yaw"], deg)
+            gimbal.cal.pop("bin_yaw", None)
+            gimbal.pos["yaw"] = 0.0
+            check_calibration(gimbal.cal)
+        else:
+            gimbal.cal.setdefault("bin_yaw", {})[name] = deg
         save(gimbal.cal)
     finally:
         gimbal.home()
@@ -195,7 +201,7 @@ def main() -> None:
         for axis in (("tilt", "yaw") if what == "all" else (what,)):
             while True:
                 cal[axis] = calibrate(driver, axis)
-                cal.pop("aim", None)        # measured from the old HOME
+                cal.pop("bin_yaw", None)      # measured from the old HOME
                 try:
                     check_axis(axis, cal[axis])
                     break
