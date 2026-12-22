@@ -95,13 +95,13 @@ A yaw servo in the base turns the whole yoke, and a tilt servo on the yoke tips 
 
 | Bin | Direction | Yaw | Tilt |
 | --- | --- | --- | --- |
-| Compost (`organics`) | 30° | +30° | +80° |
-| Recycling | 150° | −30° | −80° |
-| Trash (`landfill`) | 270° | +90° | −80° |
+| Recycling (front right) | 30° | +30° | +80° |
+| Compost (`organics`, back, by the camera) | 150° | −30° | −65° |
+| Trash (`landfill`, front left) | 270° | +90° | −80° |
 
-Yaw HOME (0°): stand at the trash bin and face the machine. A tall side wall of the tray faces you, and the open ends point left (recycling side) and right (compost side, called +X).
+Yaw HOME (0°): stand at the trash bin and face the machine. A tall side wall of the tray faces you, and the open ends point left (toward the back bin) and right (toward the front right bin, called +X).
 
-Every angle is clamped to yaw −35…+95° and tilt ±80°. Only one servo moves at a time, yaw only moves while the tray is level, and moves are ramped, except that each dump stops dead and then jerks forward three more times to throw stuck items off. The numbers are in `hardware/bin_config.py`.
+Every angle is clamped to yaw −35…+95° and tilt ±80°. The back bin stops at 65° because the tray touches at 70° there. Only one servo moves at a time, yaw only moves while the tray is level, and moves are ramped, except that each dump stops dead and then jerks forward three more times to throw stuck items off. The numbers are in `hardware/bin_config.py`.
 
 Wiring:
 
@@ -122,7 +122,7 @@ The servos are powered from the separate 5–6 V supply on the PCA9685's V+ term
 
 1. Level the tray by hand, pointing at 0°, *then* switch on the servo power. A hobby servo can't report where it is, so its first move after power-on is a jump, not a ramp.
 2. `python hardware/calibrate.py`. Enter the PCA9685 channel each servo is plugged into, jog each servo to HOME and press Enter, then to a known angle (+90° yaw, +55° tilt, using a phone level) and press Enter. This saves the HOME pulse, the µs per degree and the direction to `hardware/calibration.json`.
-3. It then moves each axis +10° and asks if it went the right way: +tilt lowers the tray's +X end, +yaw turns the +X end toward the compost bin. Answer `n` and it flips that axis's invert flag and asks again.
+3. It then moves each axis +10° and asks if it went the right way: +tilt lowers the tray's +X end, +yaw turns the +X end toward the front right bin. Answer `n` and it flips that axis's invert flag and asks again.
 4. `python hardware/gimbal.py --test` dumps into each bin and comes home, waiting for Enter before each.
 
 `python hardware/gimbal.py --dry-run` prints the moves without hardware, and `python -m pytest tests` checks the motion rules.

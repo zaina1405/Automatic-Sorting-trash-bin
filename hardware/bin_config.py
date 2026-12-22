@@ -2,7 +2,7 @@
 
 Angles are degrees from HOME (yaw 0, tilt 0: tray level, long axis at 0).
   + tilt lowers the tray's +X end
-  + yaw  turns the tray's +X end toward the compost bin
+  + yaw  turns the tray's +X end toward the front right bin (at 30 degrees)
 The servo-specific numbers (PCA9685 channel, pulse at HOME, us per degree,
 invert flag) are measured by hardware/calibrate.py and saved in
 CALIBRATION_FILE, not here.
@@ -26,9 +26,9 @@ CAL_ANGLE = {"yaw": 90, "tilt": 55}
 # ---- where each bin is: (yaw, tilt) ----
 # organics = compost bin, landfill = trash bin (names the vision code uses)
 BINS = {
-    "organics":  (30, 80),      # Bin 1, at 30 degrees
-    "recycling": (-30, -80),    # Bin 2, at 150 degrees (camera mast)
-    "landfill":  (90, -80),     # Bin 3, at 270 degrees
+    "recycling": (30, 80),      # front right, at 30 degrees
+    "organics":  (-30, -65),    # back, by the camera mast: the tray touches at 70 here
+    "landfill":  (90, -80),     # front left, at 270 degrees
 }
 # The tilt servo's cable crosses the yaw axis with no slip ring, so the yaw limits
 # also cap how far it can twist. Don't widen them without re-checking the slack.

@@ -6,8 +6,8 @@
     python hardware/calibrate.py check       # only re-check the directions
 
 Yaw HOME: stand at the trash bin and face the machine. The tray is sideways to
-you: a tall side wall faces you, one open end points right (the compost side,
-called +X) and the other points left (the recycling side).
+you: a tall side wall faces you, one open end points right (toward the
+front right bin, called +X) and the other points left (toward the back bin).
 
 Keep the tray EMPTY. Level it by hand and point it at HOME before switching on
 the servo power, because a servo jumps to its first position at full speed.
@@ -27,9 +27,9 @@ from gimbal import PCA9685, Gimbal, check_axis, check_calibration
 FINE, COARSE = 1, 4     # PCA9685 steps per key press: about 0.7 and 3 degrees
 KEYS = {"d": COARSE, "a": -COARSE, "c": FINE, "z": -FINE}
 TARGETS = {
-    "yaw": ("the tray has turned exactly 90 degrees: the compost end swings toward the "
-            "compost bin and past it, until the other end points straight at the trash bin"),
-    "tilt": "the tray's compost end (right end, seen from the trash bin) is DOWN by 55 degrees",
+    "yaw": ("the tray has turned exactly 90 degrees: the open end near the front right "
+            "bin swings over that bin and past it, until the other end points straight at the trash bin"),
+    "tilt": "the tray's right end, seen from the trash bin, is DOWN by 55 degrees",
 }
 
 
@@ -121,7 +121,7 @@ def check_directions() -> None:
     """Small moves that prove which way + goes on each axis."""
     gimbal = Gimbal()
     cal = gimbal.cal
-    print("\nStand where the two front bins meet: trash on your left, compost on your right.")
+    print("\nStand where the two front bins meet: trash on your left, the other one on your right.")
     for axis, move, question in (
             ("tilt", gimbal.tilt_to, "Did the open end nearest YOU go DOWN?"),
             ("yaw", gimbal.yaw_to, "Did the open end nearest YOU swing to your RIGHT?")):

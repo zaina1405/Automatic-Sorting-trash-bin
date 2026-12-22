@@ -57,7 +57,7 @@ def replay(log, yaw=0.0, tilt=0.0):
 
 
 @pytest.mark.parametrize("name,yaw,tilt", [
-    ("organics", 30, 80), ("recycling", -30, -80), ("landfill", 90, -80), ("???", 90, -80)])
+    ("recycling", 30, 80), ("organics", -30, -65), ("landfill", 90, -80), ("???", 90, -80)])
 def test_dump_reaches_the_bin_and_comes_home(rig, name, yaw, tilt):
     gimbal, chip, _ = rig()
     chip.log.clear()
@@ -97,7 +97,7 @@ def test_clamped(rig):
     assert gimbal.pos["yaw"] == 95
     gimbal.yaw_to(-400)
     assert gimbal.pos["yaw"] == -35
-    gimbal.dump("organics")
+    gimbal.dump("recycling")
     assert max(d for _, a, d in chip.log if a == "tilt") == pytest.approx(80)
     with pytest.raises(ValueError):
         gimbal.tilt_to(float("nan"))
@@ -154,8 +154,15 @@ def test_horn_mounted_far_off_centre():
 def test_dump_stops_dead_then_jerks(rig):
     gimbal, chip, _ = rig()
     chip.log.clear()
-    gimbal.dump("organics")
+    gimbal.dump("recycling")
     tilts = [0.0] + [d for _, axis, d in chip.log if axis == "tilt"]
     hits = [i for i in range(1, len(tilts))
             if tilts[i] == pytest.approx(80) and tilts[i] - tilts[i - 1] > 4]
     assert len(hits) == 1 + cfg.JERK_TIMES      # still at full speed on arrival
+
+
+def test_tilt_option_cannot_hit_the_back_bin(rig):
+    gimbal, chip, _ = rig(tilt=80)
+    chip.log.clear()
+    gimbal.dump("organics")
+    assert min(d for _, axis, d in chip.log if axis == "tilt") == pytest.approx(-65)
