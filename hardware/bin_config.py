@@ -26,9 +26,9 @@ CAL_ANGLE = {"yaw": 90, "tilt": 55}
 # ---- where each bin is: (yaw, tilt) ----
 # organics = compost bin, landfill = trash bin (names the vision code uses)
 BINS = {
-    "organics":  (30, 55),      # Bin 1, at 30 degrees
-    "recycling": (-30, -55),    # Bin 2, at 150 degrees (camera mast)
-    "landfill":  (90, -55),     # Bin 3, at 270 degrees
+    "organics":  (30, 65),      # Bin 1, at 30 degrees
+    "recycling": (-30, -65),    # Bin 2, at 150 degrees (camera mast)
+    "landfill":  (90, -65),     # Bin 3, at 270 degrees
 }
 # The tilt servo's cable crosses the yaw axis with no slip ring, so the yaw limits
 # also cap how far it can twist. Don't widen them without re-checking the slack.
@@ -36,13 +36,14 @@ LIMITS = {"yaw": (-35, 95), "tilt": (-65, 65)}   # every command is clamped to t
 
 # ---- motion ----
 YAW_DEG_PER_S = 60        # average speed; the eased peak is 1.5x this
-TILT_S = 0.5              # time to tilt from level to TILT_S_AT degrees
-TILT_S_AT = 55
+TILT_DEG_PER_S = 110      # average speed of gentle tilts, like coming back to level
+DUMP_DEG_PER_S = 200      # average speed when dumping: speeds up all the way, then stops
+                          # dead, so the item keeps going. The servo tops out near 300.
 MIN_MOVE_S = 0.15         # even a tiny move takes this long
 STEP_S = 0.02             # time between ramp steps (one servo pulse at 50 Hz)
 YAW_SETTLE_S = 0.3        # after yawing, before tilting
 DUMP_HOLD_S = 1.0         # held at full tilt
 LEVEL_SETTLE_S = 0.3      # after levelling, before yawing back
 HOME_SETTLE_S = 0.5       # after getting home, before the camera looks
-SHAKE_DEG, SHAKE_TIMES = 5, 3   # wiggle at full tilt to free stuck items (0 times = off)
+JERK_DEG, JERK_TIMES = 20, 3    # then ease back this far and slam forward again (0 = off)
 DANCE_YAW, DANCE_TILT = 20, 10   # easter egg

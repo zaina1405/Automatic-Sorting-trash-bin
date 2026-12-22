@@ -7,7 +7,8 @@ with a bin; the sign of the tilt picks the end.
 Rules this file enforces:
   - one servo moves at a time, and yaw only moves while the tray is level
   - every angle is clamped to LIMITS
-  - every move is ramped (slow start, slow stop)
+  - moves are ramped (slow start, slow stop), except that dumping stops dead
+    on purpose, to throw the item off the end
 
 All numbers are in bin_config.py. Run hardware/calibrate.py first, then:
 
@@ -92,6 +93,11 @@ def ease(t: float) -> float:
     return t * t * (3 - 2 * t)
 
 
+def fling(t: float) -> float:
+    """0 to 1, speeding up all the way, so the tray stops dead at the end."""
+    return t ** 1.5
+
+
 class Gimbal:
     def __init__(self, dry_run: bool = False, tilt: float | None = None, driver=None):
         self.dry_run = dry_run
@@ -117,7 +123,7 @@ class Gimbal:
         self.driver.write(self.cal[axis]["channel"], to_us(self.cal[axis], deg))
         self.pos[axis] = deg
 
-    def _move(self, axis: str, target: float, seconds_for) -> None:
+    def _move(self, axis: str, target: float, speed: float, curve=ease) -> None:
         if not math.isfinite(target):
             raise ValueError(f"bad {axis} angle: {target}")
         lo, hi = cfg.LIMITS[axis]
@@ -136,18 +142,24 @@ class Gimbal:
             return
         if start == target:
             return
-        steps = max(1, round(max(cfg.MIN_MOVE_S, seconds_for(abs(target - start))) / cfg.STEP_S))
+        seconds = abs(target - start) / speed
+        if curve is ease:
+            seconds = max(cfg.MIN_MOVE_S, seconds)
+        steps = max(1, round(seconds / cfg.STEP_S))
         for i in range(1, steps + 1):
-            self._write(axis, target if i == steps else start + (target - start) * ease(i / steps))
+            self._write(axis, target if i == steps else start + (target - start) * curve(i / steps))
             time.sleep(cfg.STEP_S)
 
     def yaw_to(self, deg: float) -> None:
         if self.pos["tilt"] != 0:
             raise RuntimeError("the tray must be level before it turns")
-        self._move("yaw", deg, lambda d: d / cfg.YAW_DEG_PER_S)
+        self._move("yaw", deg, cfg.YAW_DEG_PER_S)
 
     def tilt_to(self, deg: float) -> None:
-        self._move("tilt", deg, lambda d: cfg.TILT_S * d / cfg.TILT_S_AT)
+        self._move("tilt", deg, cfg.TILT_DEG_PER_S)
+
+    def fling_to(self, deg: float) -> None:
+        self._move("tilt", deg, cfg.DUMP_DEG_PER_S, fling)
 
     def wait(self, seconds: float) -> None:
         if not self.dry_run:
@@ -169,11 +181,11 @@ class Gimbal:
         self.tilt_to(0)
         self.yaw_to(yaw)
         self.wait(cfg.YAW_SETTLE_S)
-        self.tilt_to(tilt)
+        self.fling_to(tilt)
+        for _ in range(cfg.JERK_TIMES):
+            self.tilt_to(tilt - math.copysign(cfg.JERK_DEG, tilt))
+            self.fling_to(tilt)
         self.wait(cfg.DUMP_HOLD_S)
-        for _ in range(cfg.SHAKE_TIMES):
-            self.tilt_to(tilt + cfg.SHAKE_DEG)
-            self.tilt_to(tilt - cfg.SHAKE_DEG)
         self.home()
 
     def dance(self) -> None:

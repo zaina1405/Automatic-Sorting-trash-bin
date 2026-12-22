@@ -95,13 +95,13 @@ A yaw servo in the base turns the whole yoke, and a tilt servo on the yoke tips 
 
 | Bin | Direction | Yaw | Tilt |
 | --- | --- | --- | --- |
-| Compost (`organics`) | 30° | +30° | +55° |
-| Recycling | 150° | −30° | −55° |
-| Trash (`landfill`) | 270° | +90° | −55° |
+| Compost (`organics`) | 30° | +30° | +65° |
+| Recycling | 150° | −30° | −65° |
+| Trash (`landfill`) | 270° | +90° | −65° |
 
 Yaw HOME (0°): stand at the trash bin and face the machine. A tall side wall of the tray faces you, and the open ends point left (recycling side) and right (compost side, called +X).
 
-Every angle is clamped to yaw −35…+95° and tilt ±65°. Only one servo moves at a time, yaw only moves while the tray is level, and every move is ramped. The numbers are in `hardware/bin_config.py`.
+Every angle is clamped to yaw −35…+95° and tilt ±65°. Only one servo moves at a time, yaw only moves while the tray is level, and moves are ramped, except that each dump stops dead and then jerks forward three more times to throw stuck items off. The numbers are in `hardware/bin_config.py`.
 
 Wiring:
 

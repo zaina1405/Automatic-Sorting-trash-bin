@@ -57,7 +57,7 @@ def replay(log, yaw=0.0, tilt=0.0):
 
 
 @pytest.mark.parametrize("name,yaw,tilt", [
-    ("organics", 30, 55), ("recycling", -30, -55), ("landfill", 90, -55), ("???", 90, -55)])
+    ("organics", 30, 65), ("recycling", -30, -65), ("landfill", 90, -65), ("???", 90, -65)])
 def test_dump_reaches_the_bin_and_comes_home(rig, name, yaw, tilt):
     gimbal, chip, _ = rig()
     chip.log.clear()
@@ -65,19 +65,19 @@ def test_dump_reaches_the_bin_and_comes_home(rig, name, yaw, tilt):
     poses = list(replay(chip.log))
     far = max(poses, key=lambda p: abs(p[2]))
     assert far[1] == pytest.approx(yaw)
-    assert far[2] == pytest.approx(tilt + (5 if tilt > 0 else -5))
+    assert far[2] == pytest.approx(tilt)
     assert poses[-1][1:] == pytest.approx((0, 0))
     assert chip.us == {YAW: CAL["yaw"]["home_us"], TILT: CAL["tilt"]["home_us"]}
 
 
-def test_nothing_snaps(rig):
+def test_no_faster_than_the_servo(rig):
     gimbal, chip, _ = rig()
     chip.log.clear()
     gimbal.dump("landfill")
     last = {"yaw": 0.0, "tilt": 0.0}
     for _, axis, deg in chip.log:
-        # fastest allowed: 1.5x the average speed, over one 20 ms step
-        assert abs(deg - last[axis]) <= {"yaw": 1.9, "tilt": 3.4}[axis]
+        # 300 deg/s is all the servo can do: 6 degrees per 20 ms step
+        assert abs(deg - last[axis]) <= {"yaw": 1.9, "tilt": 6.1}[axis]
         last[axis] = deg
 
 
@@ -149,3 +149,13 @@ def test_horn_mounted_far_off_centre():
     g.check_calibration({**CAL, "yaw": off})
     with pytest.raises(SystemExit):
         g.check_calibration({**CAL, "yaw": {**off, "invert": True}})
+
+
+def test_dump_stops_dead_then_jerks(rig):
+    gimbal, chip, _ = rig()
+    chip.log.clear()
+    gimbal.dump("organics")
+    tilts = [0.0] + [d for _, axis, d in chip.log if axis == "tilt"]
+    hits = [i for i in range(1, len(tilts))
+            if tilts[i] == pytest.approx(65) and tilts[i] - tilts[i - 1] > 4]
+    assert len(hits) == 1 + cfg.JERK_TIMES      # still at full speed on arrival
