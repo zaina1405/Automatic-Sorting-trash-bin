@@ -33,6 +33,10 @@ BINS = {
 # The tilt servo's cable crosses the yaw axis with no slip ring, so the yaw limits
 # also cap how far it can twist. Don't widen them without re-checking the slack.
 LIMITS = {"yaw": (-35, 95), "tilt": (-65, 65)}   # every command is clamped to these
+# "calibrate.py steep" can raise the tilt for each bin, after you've watched it
+# get there without touching anything. It never goes past STEEPEST.
+STEEPEST = 95
+STEEP_MARGIN = 5          # stay this far short of where it touched: fast stops overshoot
 
 # ---- motion ----
 YAW_DEG_PER_S = 120       # average speed; the eased peak is 1.5x this
