@@ -35,7 +35,7 @@ BINS = {
 LIMITS = {"yaw": (-35, 95), "tilt": (-65, 65)}   # every command is clamped to these
 
 # ---- motion ----
-YAW_DEG_PER_S = 60        # average speed; the eased peak is 1.5x this
+YAW_DEG_PER_S = 120       # average speed; the eased peak is 1.5x this
 TILT_DEG_PER_S = 110      # average speed of gentle tilts, like coming back to level
 DUMP_DEG_PER_S = 200      # average speed when dumping: speeds up all the way, then stops
                           # dead, so the item keeps going. The servo tops out near 300.
