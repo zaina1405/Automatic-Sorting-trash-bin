@@ -57,7 +57,7 @@ def replay(log, yaw=0.0, tilt=0.0):
 
 
 @pytest.mark.parametrize("name,yaw,tilt", [
-    ("recycling", 60, 80), ("organics", 0, -65), ("landfill", -60, 80), ("???", -60, 80)])
+    ("recycling", 60, 80), ("organics", 0, -65), ("landfill", 115, -80), ("???", 115, -80)])
 def test_dump_reaches_the_bin_and_comes_home(rig, name, yaw, tilt):
     gimbal, chip, _ = rig()
     chip.log.clear()
@@ -84,7 +84,7 @@ def test_no_faster_than_the_servo(rig):
 def test_timing(rig):
     gimbal, chip, clock = rig()
     t0 = clock[0]
-    gimbal.yaw_to(-60)
+    gimbal.yaw_to(60)
     assert clock[0] - t0 == pytest.approx(0.5, abs=0.02)
     t0 = clock[0]
     gimbal.tilt_to(55)
@@ -94,9 +94,9 @@ def test_timing(rig):
 def test_clamped(rig):
     gimbal, chip, _ = rig(tilt=90)
     gimbal.yaw_to(400)
-    assert gimbal.pos["yaw"] == 65
+    assert gimbal.pos["yaw"] == 115
     gimbal.yaw_to(-400)
-    assert gimbal.pos["yaw"] == -65
+    assert gimbal.pos["yaw"] == -30
     gimbal.dump("recycling")
     assert max(d for _, a, d in chip.log if a == "tilt") == pytest.approx(80)
     with pytest.raises(ValueError):
@@ -141,11 +141,11 @@ def test_cable_never_winds_up(rig):
         gimbal.dump(name)
         assert gimbal.pos["yaw"] == 0
     yaws = [d for _, axis, d in chip.log if axis == "yaw"]
-    assert min(yaws) == pytest.approx(-60) and max(yaws) == pytest.approx(60)
+    assert min(yaws) == pytest.approx(0) and max(yaws) == pytest.approx(115)
 
 
 def test_horn_mounted_off_centre():
-    for off, fits in ((50, True), (-50, True), (100, False), (-100, False)):
+    for off, fits in ((15, True), (-60, True), (60, False), (-120, False)):
         cal = {**CAL, "yaw": {**CAL["yaw"], "home_us": 1500 + off * 7.3}}
         if fits:
             g.check_calibration(cal)
@@ -172,13 +172,13 @@ def test_tilt_option_cannot_hit_the_back_bin(rig):
 
 
 def test_hand_aimed_bin(rig, monkeypatch):
-    monkeypatch.setattr(g, "load_calibration", lambda: {**CAL, "bin_yaw": {"landfill": -74}})
+    monkeypatch.setattr(g, "load_calibration", lambda: {**CAL, "bin_yaw": {"landfill": 119}})
     gimbal, chip, _ = rig()
     chip.log.clear()
     gimbal.dump("landfill")
-    assert min(d for _, axis, d in chip.log if axis == "yaw") == pytest.approx(-74)
-    gimbal.yaw_to(-400)
-    assert gimbal.pos["yaw"] == -74
+    assert max(d for _, axis, d in chip.log if axis == "yaw") == pytest.approx(119)
+    gimbal.yaw_to(400)
+    assert gimbal.pos["yaw"] == 119
 
 
 def test_old_quick_calibration_follows_travel_deg(tmp_path, monkeypatch):
